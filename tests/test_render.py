@@ -85,3 +85,33 @@ def test_reject_incorrect_match_or_blank_frame(
     with pytest.raises(ValueError):
         render.run(folder, take, "board")
     assert not (folder / "result.json").exists()
+
+
+def test_story_style_changes_cache_but_preserves_camera_and_timing(project):
+    import director
+    import film
+
+    take = {"asset": director.inspect_asset("film"), "shots": film.defaults(30)}
+    baseline, keys = render.prepare(project.home, take, "board")
+    assert baseline["style"] == "original"
+    assert (
+        render.prepare(project.home, dict(take, style="original"), "board")[1] == keys
+    )
+    unique = set(keys)
+    for style in ["natural", "neon", "noir", "paper"]:
+        styled = dict(take, style=style)
+        job, keys = render.prepare(project.home, styled, "board")
+        assert job["style"] == style
+        assert job["shots"] == baseline["shots"]
+        assert job["board"] == baseline["board"]
+        assert not unique.intersection(keys)
+        unique.update(keys)
+        assert render.prepare(project.home, styled, "preview")[1] == keys
+        if style == "natural":
+            assert job["renders"][0]["samples"] == 8
+            assert (
+                render.prepare(project.home, styled, "final")[0]["renders"][0][
+                    "samples"
+                ]
+                == 24
+            )

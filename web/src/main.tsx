@@ -62,7 +62,30 @@ type Output = {
   backend: string
   storyboardPdf?: boolean
 }
+const styles = {
+  original: 'Original',
+  natural: 'Natural light',
+  noir: 'Noir',
+  neon: 'Neon',
+  paper: 'Paper cut',
+}
+type FilmStyle = keyof typeof styles
+function StylePicker({ value, onChange }: { value: FilmStyle; onChange: (style: FilmStyle) => void }) {
+  return (
+    <div className="style-picker" role="group" aria-label="Visual style">
+      {(Object.keys(styles) as FilmStyle[]).map((id) => (
+        <button key={id} aria-pressed={id === value} onClick={() => onChange(id)}>
+          <span className={'swatch ' + id} aria-hidden="true">
+            {id === value && <Check />}
+          </span>
+          {styles[id]}
+        </button>
+      ))}
+    </div>
+  )
+}
 type Take = {
+  style?: FilmStyle
   id: string
   base: string | null
   asset: { name: string; assembly: boolean; story?: boolean; parts?: string[] }
@@ -135,6 +158,8 @@ function App() {
     [brief, describe] = useState(''),
     [asset, pick] = useState('film'),
     [runtime, setRuntime] = useState('180'),
+    [style, setStyle] = useState<FilmStyle>('original'),
+    [restyle, setRestyle] = useState<FilmStyle | null>(null),
     [boardMode, viewBoard] = useState(true),
     [confirmQuality, confirmRender] = useState(''),
     [saving, save] = useState(false),
@@ -169,6 +194,7 @@ function App() {
     last = all.at(-1),
     take = all.find((t) => t.id === choice) || last,
     out = output(take)
+  const currentStyle = take?.style || 'original'
   const film = take?.asset.name === 'film'
   const short = take?.asset.name === 'signal' || film
   const shots = film
@@ -277,7 +303,9 @@ function App() {
       else seek(film ? still[0] : still[2])
       split(false)
       confirmRender('')
-      if (!take.base || take.asset.name !== old?.asset.name) viewBoard(film && !movie(out))
+      setRestyle(null)
+      if (!take.base || take.asset.name !== old?.asset.name || take.style !== old?.style)
+        viewBoard(film && !movie(out))
       priorTake.current = take
     }
     setDrafts({})
@@ -358,6 +386,7 @@ function App() {
       if (e.key === 'Escape') {
         showMenu(false)
         confirmRender('')
+        setRestyle(null)
         open(false)
         return
       }
@@ -365,6 +394,7 @@ function App() {
         !canPlay ||
         modal ||
         confirmQuality ||
+        restyle ||
         (e.target as HTMLElement).closest('input,textarea,select,button')
       )
         return
@@ -399,6 +429,7 @@ function App() {
       if (path === 'start') {
         window.scrollTo({ top: 0 })
         open(false)
+        setRestyle(null)
         confirmRender('')
         choose('')
         showMenu(false)
@@ -490,6 +521,7 @@ function App() {
     prompts.current = {}
     pick('film')
     setRuntime('180')
+    setStyle('original')
     describe(data?.filmBrief || FILM_BRIEF)
     open(true)
     err('')
@@ -571,7 +603,7 @@ function App() {
           <span>{job.total ? job.done + ' / ' + job.total + ' frames' : ''}</span>
         </div>
       )}
-      {(error || jobError) && !modal && (
+      {(error || jobError) && !modal && !restyle && (
         <div role="alert">
           {error || jobError}
           <button
@@ -666,6 +698,25 @@ function App() {
                     {movie(out) ? 'Playback' : 'Shot view'}
                   </button>
                 </div>
+                <button
+                  className="styleTrigger"
+                  disabled={readonly || !!data?.locks.length}
+                  title={
+                    archived
+                      ? 'Previous takes are read-only'
+                      : data?.locks.length
+                        ? 'Unlock all shots before restyling'
+                        : 'Restyle every shot without changing the plan'
+                  }
+                  onClick={() => {
+                    play(false)
+                    err('')
+                    setRestyle(currentStyle)
+                  }}
+                >
+                  <span className={'swatch ' + currentStyle} aria-hidden="true" />
+                  Style · {styles[currentStyle]}
+                </button>
                 {!archived && (
                   <button
                     className="accent"
@@ -1143,6 +1194,7 @@ function App() {
                   post('start', {
                     action: 'sample',
                     asset: 'film',
+                    style,
                     seconds: 180,
                     note: data.filmBrief || FILM_BRIEF,
                     quality: 'board',
@@ -1166,6 +1218,37 @@ function App() {
         <div className="spacer" />
         {data?.metrics.total && data.metrics.available + ' GiB available / ' + data.metrics.total + ' GiB'}
       </footer>
+      {restyle && film && take && (
+        <div className="shade">
+          <div className="dialog" role="dialog" aria-modal="true" aria-label="Restyle film">
+            <div className="title">
+              <h2>Restyle film</h2>
+              <button aria-label="Close" onClick={() => setRestyle(null)}>
+                <X />
+              </button>
+            </div>
+            <p>
+              Create a new storyboard with the same {shots.length === 1 ? 'shot' : shots.length + ' shots'}{' '}
+              and timing. The {styles[currentStyle]} take stays available for comparison.
+            </p>
+            <StylePicker value={restyle} onChange={setRestyle} />
+            {error && <p role="alert">{error}</p>}
+            {!!data?.locks.length && <p role="alert">Unlock all shots before restyling.</p>}
+            <div className="actions">
+              <button onClick={() => setRestyle(null)}>Cancel</button>
+              <button
+                className="accent"
+                disabled={readonly || !!data?.locks.length || currentStyle === restyle}
+                onClick={() =>
+                  post('start', { action: 'restyle', base: take.id, style: restyle, quality: 'board' })
+                }
+              >
+                Restyle storyboard <ArrowRight />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {confirmQuality && take && (
         <div className="shade">
           <div className="dialog" role="dialog" aria-modal="true" aria-label="Approve storyboard">
@@ -1274,6 +1357,12 @@ function App() {
                 <p>Embedded GLBs in the assets folder use an orbit in place of disassembly.</p>
               </>
             )}
+            {asset === 'film' && (
+              <>
+                <div className="brief-label">Visual style</div>
+                <StylePicker value={style} onChange={setStyle} />
+              </>
+            )}
             <div className="brief-label">
               Creative brief <span>Qwen4 · local</span>
             </div>
@@ -1309,6 +1398,7 @@ function App() {
                       post('start', {
                         action: 'sample',
                         asset,
+                        style,
                         seconds: 180,
                         note: data?.filmBrief || FILM_BRIEF,
                         quality: 'board',
@@ -1321,7 +1411,14 @@ function App() {
                     className="accent"
                     disabled={busy || !validRuntime || !brief.trim() || !!data?.locks.length}
                     onClick={() =>
-                      post('start', { action: 'create', note: brief, asset, seconds, quality: 'board' })
+                      post('start', {
+                        action: 'create',
+                        note: brief,
+                        asset,
+                        style,
+                        seconds,
+                        quality: 'board',
+                      })
                     }
                   >
                     Plan storyboard <ArrowRight />

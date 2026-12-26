@@ -13,7 +13,7 @@ def timestamp(seconds):
     return f"{seconds // 60:02}:{seconds % 60:02}"
 
 
-def publish(folder, shots):
+def publish(folder, shots, style="original"):
     fonts = Path("/usr/share/fonts/truetype/dejavu")
     regular, bold = "Helvetica", "Helvetica-Bold"
     if (fonts / "DejaVuSans.ttf").is_file() and (
@@ -48,7 +48,17 @@ def publish(folder, shots):
         if i % 4 == 0:
             pdf.setFillColor(HexColor(ink))
             pdf.rect(0, height - 74, width, 74, stroke=0, fill=1)
-            text(30, 24, "KINETIC     /     STORYBOARD", 10, bold, "#FFB56A")
+            label = {"natural": "NATURAL LIGHT", "paper": "PAPER CUT"}.get(
+                style, style.upper()
+            )
+            text(
+                30,
+                24,
+                "KINETIC     /     STORYBOARD     /     " + label,
+                10,
+                bold,
+                "#FFB56A",
+            )
             text(30, 55, title, 23, bold, "#FFFFFF", 680)
             text(
                 752,

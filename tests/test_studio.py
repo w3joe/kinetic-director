@@ -152,3 +152,103 @@ def test_story_is_default_and_approvals_cover_the_entire_timeline(active_take):
     assert revised["locks"] == [1, 24]
     assert revised["shots"][16]["rim"] == "#A8D8EA"
     assert studio.start("render", base=revised["take"])["quality"] == "preview"
+
+
+@pytest.fixture
+def storyboard(active_take):
+    job = studio.start("sample", asset="film", seconds=30, note="Four beats")
+    studio.worker(job["id"])
+    return studio.latest(studio.state())
+
+
+def test_restyle_preserves_story_without_inference(storyboard, monkeypatch):
+    import film
+    import portable
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Restyling does not require inference")
+
+    monkeypatch.setattr(film, "design", unexpected)
+    job = portable.restyle_storyboard(storyboard["id"], "paper")
+    assert job["origin"] == "MCP" and job["style"] == "paper"
+    assert job["target_seconds"] == 30 and job["quality"] == "board"
+    studio.worker(job["id"])
+    old, new = studio.state()["takes"][-2:]
+    assert old == storyboard and old["style"] == "original"
+    assert new["base"] == old["id"] and new["note"] == old["note"]
+    assert new["shots"] == old["shots"] and new["imports"] == old["imports"]
+    assert set(new["outputs"]) == {"board"} and new["stats"] is None
+    assert studio.check()["style"] == "paper"
+    assert studio.check()["changed"] == [1, 2, 3, 4]
+
+    edit = studio.start(
+        "revise",
+        note="Tighter",
+        base=new["id"],
+        shot=2,
+        controls={"lens": 74},
+        style="noir",
+    )
+    assert edit["style"] == "paper"
+    studio.worker(edit["id"])
+    checks = studio.check()
+    assert checks["style"] == "paper" and checks["changed"] == [2]
+    render = studio.start("render", base=checks["take"])
+    assert render["style"] == "paper"
+    studio.worker(render["id"])
+    assert studio.check()["style"] == "paper"
+
+
+def test_restyle_rejections(storyboard):
+    key = storyboard["id"]
+    with pytest.raises(ValueError, match="different style"):
+        studio.start("restyle", base=key)
+    with pytest.raises(ValueError, match="Unknown style"):
+        studio.start("restyle", base=key, style="retro")
+    with pytest.raises(ValueError, match="Take changed"):
+        studio.start("restyle", base="000000000000", style="paper")
+    with pytest.raises(ValueError, match="storyboard"):
+        studio.start("restyle", base=key, style="neon", quality="preview")
+    studio.locks([4])
+    with pytest.raises(ValueError, match="Unlock"):
+        studio.start("restyle", base=key, style="noir")
+    assert studio.latest(studio.state()) == storyboard
+
+
+def test_non_story_cannot_restyle(active_take):
+    with pytest.raises(ValueError, match="Story mode"):
+        studio.start("restyle", base=active_take["id"], style="neon")
+
+
+def test_restylable_legacy_story(storyboard):
+    db = studio.state()
+    del db["takes"][-1]["style"]
+    studio.write(studio.STATE, db)
+    assert studio.check()["style"] == "original"
+    job = studio.start("restyle", base=storyboard["id"], style="natural")
+    studio.worker(job["id"])
+    assert studio.check()["style"] == "natural"
+
+
+def test_restylable_story_import_guard(storyboard, monkeypatch):
+    db = studio.state()
+    parent = studio.latest(db)
+    parent["shots"][0]["subject"] = "bird.glb"
+    parent["imports"] = {"bird.glb": "before"}
+    studio.write(studio.STATE, db)
+    import director
+
+    monkeypatch.setattr(director, "inspect_asset", lambda name: {"sha256": "after"})
+    monkeypatch.setattr(studio, "inspect_asset", lambda name: {"sha256": "after"})
+    job = studio.start("restyle", base=parent["id"], style="neon")
+    with pytest.raises(ValueError, match="imported file changed"):
+        studio.worker(job["id"])
+    assert studio.latest(studio.state()) == parent
+
+
+@pytest.mark.parametrize("method", ["plan_storyboard", "generate_shot"])
+def test_mcp_style_propagation(active_take, method):
+    import portable
+
+    job = getattr(portable, method)("Night train", style="noir")
+    assert job["style"] == "noir" and job["origin"] == "MCP"

@@ -18,9 +18,14 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import film_looks
+
 job = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 folder = Path(job["folder"])
 lengths = job["lengths"]
+style = job.get("style", "original")
+natural = style == "natural"
 bpy.ops.wm.read_factory_settings(use_empty=True)
 master = bpy.context.scene
 master.name = "00 • Film edit"
@@ -63,6 +68,15 @@ def setup(sc, frames):
     sc.world.color = (0.002, 0.004, 0.01)
     sc.view_settings.view_transform = "Standard"
     sc.view_settings.look = "None"
+    if natural:
+        sc.cycles.samples = 24
+        sc.cycles.max_bounces = 1
+        sc.cycles.diffuse_bounces = 0
+        sc.cycles.glossy_bounces = 1
+        sc.cycles.sample_clamp_indirect = 5
+        sc.view_settings.view_transform = "AgX"
+        sc.view_settings.look = "AgX - Medium High Contrast"
+        sc.view_settings.exposure = 0.4
 
 
 def frame(t):
@@ -77,6 +91,10 @@ def key(ob, prop, value, t):
 def link(name, data=None, loc=(0, 0, 0), parent=None):
     ob = bpy.data.objects.new(name, data)
     scene.collection.objects.link(ob)
+    if natural and name in {"Bloom", "Sky", "2.39:1", "Title"}:
+        ob.visible_shadow = False
+        ob.visible_diffuse = False
+        ob.visible_glossy = name == "Sky"
     ob.parent = parent
     ob.location = loc
     return ob
@@ -115,6 +133,7 @@ def mesh(name, vs, fs, m):
 
 
 def texture(name, pixels):
+    pixels = film_looks.texture(style, name, pixels)
     h, w = pixels.shape[:2]
     image = bpy.data.images.new(name, width=w, height=h, alpha=False)
     rgba = np.empty((h, w, 4), dtype=np.float32)
@@ -142,6 +161,8 @@ def card(name, m):
 def image_card(name, image, additive=False):
     m, e = material(name)
     t = m.node_tree
+    if natural:
+        e.inputs[1].default_value = 2.5 if not additive else 1.65
     tex = t.nodes.new("ShaderNodeTexImage")
     tex.location = (-540, 40)
     tex.image = image
@@ -177,7 +198,9 @@ def glow(parent, pos, r, color, anamorphic=1):
 
 def print_on_lens(body):
     m, e = material("Title ink")
-    e.inputs[0].default_value = (0.98, 0.93, 0.85, 1)
+    e.inputs[0].default_value = (
+        (1, 1, 1, 1) if style == "noir" else (0.98, 0.93, 0.85, 1)
+    )
     a = e.inputs[1]
     data = bpy.data.curves.new("Caption", "FONT")
     data.body = " ".join(body.upper())
@@ -194,10 +217,17 @@ def print_on_lens(body):
         ),
         cam,
     )
+    if natural:
+        # A narrow shadow keeps lettering readable over moving sun glitter.
+        shadow = data.copy()
+        shadow.materials[0] = MATTE[0]
+        pad = data.size * 0.032
+        shadow.offset = pad * 0.52
+        link("Title", shadow, (pad, -pad, -0.00023), ob)
     for t, v in [(0, 0), (0.11, 0), (0.18, 0.99), (0.83, 1), (1, 1.025)]:
         key(ob, "scale", (v,) * 3, t)
     for t, v in [(0, 0.2), (0.3, 1), (0.9, 1), (1, 0.85)]:
-        key(a, "default_value", v, t)
+        key(a, "default_value", v * (2.1 if natural else 1), t)
 
 
 def surface_material():
@@ -208,6 +238,85 @@ def surface_material():
     m.node_tree.links.new(attr.outputs[0], e.inputs[0])
     return m
 
+
+def physical_surface(name, roughness, metal=0.0, waves=False):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    tree = mat.node_tree
+    shader = tree.nodes.get("Principled BSDF")
+    shader.inputs["Roughness"].default_value = roughness
+    shader.inputs["Metallic"].default_value = metal
+    if waves:
+        shader.inputs["Base Color"].default_value = (0.009, 0.064, 0.092, 1)
+        shader.inputs["IOR"].default_value = 1.333
+        coords = tree.nodes.new("ShaderNodeTexCoord")
+        coords.location = (-1100, 0)
+        stretch = tree.nodes.new("ShaderNodeVectorMath")
+        stretch.location = (-880, 0)
+        stretch.operation = "MULTIPLY"
+        stretch.inputs[1].default_value = (0.91, 5.2, 1)
+        tex = tree.nodes.new("ShaderNodeTexNoise")
+        tex.location = (-650, 0)
+        tex.inputs["Scale"].default_value = 1.15
+        tex.inputs["Detail"].default_value = 2.8
+        bump = tree.nodes.new("ShaderNodeBump")
+        bump.location = (-365, -85)
+        bump.inputs["Strength"].default_value = 0.46
+        bump.inputs["Distance"].default_value = 0.043
+        tree.links.new(coords.outputs["Object"], stretch.inputs[0])
+        tree.links.new(stretch.outputs[0], tex.inputs["Vector"])
+        tree.links.new(tex.outputs["Fac"], bump.inputs["Height"])
+        tree.links.new(bump.outputs[0], shader.inputs["Normal"])
+    else:
+        attr = tree.nodes.new("ShaderNodeVertexColor")
+        attr.layer_name = "Paint"
+        attr.location = (-400, 100)
+        tree.links.new(attr.outputs[0], shader.inputs["Base Color"])
+    return mat
+
+
+def daylight():
+    # Global key and fill are fixed in world space, so camera travel and
+    # moving subjects cast and receive consistent light throughout a take.
+    light, strength, ambient, elevation = {
+        "dawn": ("#FFD29F", 5.1, 0.53, 0.46),
+        "day": ("#FFF1D5", 5.4, 0.65, 0.94),
+        "dusk": ("#FFA562", 5.9, 0.38, 0.36),
+        "night": ("#9BC8FF", 2.8, 0.19, 0.55),
+    }[hour]
+    if place == "space":
+        ambient = 0.09
+    if place == "studio":
+        ambient = 0.38
+    scene.world.color = tuple(ambient * mix(rgb("#688AC8"), key_light, 0.34))
+    for name, tint, energy, source, angle in [
+        (
+            "Low sun" if hour != "night" else "Moonlight",
+            rgb(light),
+            strength,
+            (0.33, 1, elevation),
+            2.7,
+        ),
+        (
+            "Skylight",
+            mix(rgb("#BBD4FF"), key_light, 0.32),
+            ambient * 3.2,
+            (-0.68, -1, 0.85),
+            24,
+        ),
+    ]:
+        data = bpy.data.lights.new(name, "SUN")
+        data.energy = energy * power**0.48
+        data.color = tint
+        data.angle = radians(angle)
+        ob = link(name, data)
+        ob.rotation_euler = (-Vector(source)).to_track_quat("-Z", "Y").to_euler()
+
+
+if natural:
+    TERRAIN = physical_surface("Mineral and timber", 0.78)
+    ENAMEL = physical_surface("Satin enamel", 0.25, 0.28)
+    SURF = physical_surface("Tidal water", 0.076, 0.12, True)
 
 PAINT = surface_material()
 MATTE = material("Scope matte")
@@ -223,6 +332,7 @@ class Geo:
         self.f = []
         self.colors = []
         self.shade = []
+        self.smooth = []
 
     def add(self, vertices, faces, c, shade=1):
         i = len(self.v)
@@ -270,6 +380,8 @@ class Geo:
             )
         fs = [(i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n)]
         fs += [tuple(range(n - 1, -1, -1)), tuple(range(n, 2 * n))]
+        if natural and n >= 16:
+            self.smooth.extend(range(len(self.f), len(self.f) + n))
         self.add(vs, fs, c, shade)
 
     def pipe(self, pts, r, c, shade=1):
@@ -293,6 +405,8 @@ class Geo:
                     k = i + (j - 1) * n
                     l = (i + 1) % n + (j - 1) * n
                     fs.append((k, l, l + n, k + n))
+        if natural:
+            self.smooth.extend(range(len(self.f), len(self.f) + len(fs)))
         self.add(vs, fs, c, shade)
 
     def ring(self, pos, r, width, c, plane="xy", n=48, shade=0):
@@ -325,6 +439,18 @@ class Geo:
         skylight = (0.4 + 0.63 * direct[:, None]) * (0.62 + key_light * 0.38)
         colors *= 1 + amount * (skylight - 1)
         colors += np.maximum(0, normals[:, 0:1]) ** 6 * amount * rim * 0.085
+        if natural:
+            data.materials.append(ENAMEL if name in {"Drone", "Ship"} else TERRAIN)
+            ids = np.asarray(self.shade, np.float32) > 0
+            data.polygons.foreach_set("material_index", ids.astype(np.int32))
+            smooth = np.zeros(len(self.f), dtype=bool)
+            smooth[self.smooth] = True
+            data.polygons.foreach_set("use_smooth", smooth)
+            colors = np.asarray(self.colors, np.float32)
+            colors[~ids] *= 1.82
+            colors[ids] = np.minimum(0.98, colors[ids])
+        if style in ("noir", "neon", "paper"):
+            colors = film_looks.paint(style, name, colors, normals)
         rgba = np.ones((len(self.f), 4), np.float32)
         rgba[:, :3] = np.maximum(0, colors) ** 2.2
         attr = data.color_attributes.new(
@@ -406,6 +532,8 @@ def backdrop(location, time):
         zz = 0.063 if time != "day" else 0.12
         d = np.sqrt((x - 0.212) ** 2 + (z - zz) ** 2)
         r = 0.036 if time == "night" else 0.055
+        if natural:
+            r *= 0.52
         pixels += sun * (np.exp(-d * 7) * 0.4 + np.exp(-d * 25) * 0.48)[:, :, None]
         pixels = np.where(
             (d < r)[:, :, None], sun * (1.03 + clouds * 0.13)[:, :, None], pixels
@@ -541,6 +669,9 @@ def hills(g, rng):
 def water(g, rng):
     deep = rgb("#0D3255" if hour == "night" else "#124764") * exposure
     horizon = (rgb("#297F97") * 0.67 + key_light * 0.13) * exposure
+
+    if natural:
+        return
 
     # Long strips of water catch more sky near the horizon.
     def sea(y):
@@ -1139,6 +1270,13 @@ def practical(parent, pos, kind):
                 (t + 0.11, 0.83),
             ]
         steps.append((1, 0.79))
+    if natural:
+        bulb = bpy.data.lights.new("Lantern spill", "POINT")
+        bulb.color = rim
+        bulb.shadow_soft_size = r * 0.9
+        link("Lantern spill", bulb, (0, -r - 0.12, 0.07), lamp)
+        for t, k in steps:
+            key(bulb, "energy", (68 if kind == "drone" else 380) * power * k * k, t)
     for t, k in steps:
         key(lamp, "scale", (k,) * 3, t)
 
@@ -1336,6 +1474,23 @@ def make_set():
     copper = rim * 0.73 + rgb("#852E1A") * 0.36
     camera()
     sky()
+    if natural:
+        daylight()
+        if place in {"coast", "city"}:
+            water_plane = mesh(
+                "Sea",
+                [(-180, -80, 0), (180, -80, 0), (180, 160, 0), (-180, 160, 0)],
+                [(0, 1, 2, 3)],
+                SURF,
+            )
+            ocean = link("Tide", water_plane)
+            for t in [0, 1]:
+                key(
+                    ocean,
+                    "location",
+                    (t * 0.055 * length / 24, t * 0.035 * length / 24, -0.13),
+                    t,
+                )
     link(place.title(), instance("set", place))
     draw_subject()
     if place in {"mountains", "coast", "forest", "desert"} and framing != "close":
@@ -1358,6 +1513,7 @@ for idx, (spec, length) in enumerate(zip(job["shots"], lengths, strict=True)):
     scene.camera = cam
     scene["Direction"] = spec["beat"]
     scene["Chapter"] = spec["chapter"]
+    scene["Visual style"] = style
     make_set()
     scene.frame_set(1)
     seq.strips.new_scene(name, scene, 1, offset)

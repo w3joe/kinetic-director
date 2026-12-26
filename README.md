@@ -8,10 +8,25 @@ Give Kinetic a premise and a running time. It plans a storyboard, renders a stil
 
 ![A golden light crosses the drowned city, the mountains and forest to reach the coast at dawn](docs/media/Beacon.jpg)
 
-
 A courier drone has one light left. A ship is drifting toward the rocks. Can the courier reach the lighthouse by dawn?
 
 This run started with a paragraph in Perplexity Portable Computer. Local PPLX 27B called Kinetic’s `plan_storyboard` tool. Qwen4 planned six chapters and 24 shots in 94 seconds. With the score, Blender stills and PDF, the board took 126 seconds from the tool call. After reviewing it we rendered the same take from the CLI at 768 × 432. Its 4,320 frames run exactly three minutes at 24 fps. The bundled sample uses a separate hand-directed interpretation of the same premise for repeatable testing.
+
+### Five styles, one shot plan
+
+[Watch the 40-second style reel](docs/media/Styles.mp4). Each eight-second section repeats four shots from the same plan at a faster pace.
+
+![The same city, mountain, sailboat and lighthouse shots in Original, Natural light, Noir, Neon and Paper cut](docs/media/Styles.jpg)
+
+Pick a look under **New film → Story → Visual style**. For a saved Story take, unlock its shots, click **Style** and choose **Restyle storyboard**. Kinetic renders a new board from the same shot data without calling the model again. The previous take remains available under **Compare**. Preview and master exports inherit the style.
+
+- **Original** keeps the faceted shapes and painted lighting.
+- **Natural light** uses Cycles shadows, reflective water, smoother surfaces, an animated practical light and AgX. The sky remains procedural. The built-in models are stylized, and eight-sample previews may show grain. Masters use 24 samples.
+- **Noir** uses a contrasty monochrome palette and a grainy sky.
+- **Neon** uses saturated cyan and magenta, bright edges and a striped sun.
+- **Paper cut** uses a limited palette, a textured sky and layered shapes.
+
+The presets style the built-in sets and props. Imported GLBs retain their own materials. Product and Observatory have separate lighting rigs.
 
 ### Direct your own story
 
@@ -104,7 +119,8 @@ These counts refer to the lossless frames before video compression. To verify yo
 The CLI lets you exercise each stage independently of the Portable orchestrator. Run these commands in a second terminal, one at a time. The `create` and `revise` commands require the [local Qwen4 worker](docs/portable.md#start-the-qwen4-worker). The `sample` command uses a built-in preset.
 
 ```bash
-.venv/bin/python studio.py sample --seconds 180 --wait
+.venv/bin/python studio.py sample --seconds 180 --style paper --wait
+.venv/bin/python studio.py restyle --style natural --wait
 .venv/bin/python studio.py create "TIDE LINE. A sailboat leaves the coast, crosses a storm and finds a lighthouse at night. Use 6 shots." --seconds 45 --wait
 .venv/bin/python studio.py render --quality preview --wait
 .venv/bin/python studio.py sample --asset signal --quality board --wait

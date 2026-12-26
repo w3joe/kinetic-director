@@ -123,6 +123,8 @@ Story is the default. Start with a premise, target duration and any constraints.
 
 After the job finishes, open the storyboard in the review app. Click a shot to change its framing, lens, motion, lighting, subject or length. Export the PDF or choose **Approve & render** for a preview. To stay in Portable, ask it to call `validate_cut` and then `render_preview` with that take ID. Ask for a final export separately.
 
+To direct a particular look, pass `style` to `plan_storyboard` or `generate_shot` with the Story asset. Choices are `original` (default), `natural`, `noir`, `neon` and `paper`. To keep an existing plan and change its look, request `restyle_storyboard` with the current take ID and a different style. All shots must be unlocked. This creates another storyboard for review. It does not generate new shot descriptions.
+
 For the optional **Observatory** mode, use this four-scene prompt. Use `preview` in place of `board` to generate the moving film immediately.
 
 > Use only the local Kinetic MCP tools. Call generate_shot with asset signal and quality board. Direct LAST SIGNAL, a 30-second science fiction film. A silver moon lights a remote observatory for 7 seconds. Track across a radio console receiving five amber pulses for 6 seconds. Orbit the turning dish for 9 seconds. The sky answers for 8 seconds and the title appears. Tell me the job ID.

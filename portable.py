@@ -1,25 +1,30 @@
 """Portable Computer entry point. stdout is reserved for MCP."""
 
+from typing import Literal
+
 from mcp.server.fastmcp import FastMCP
 
 import studio
 from director import ASSETS, HOME
 from director import inspect_asset as describe
 
+Style = Literal["original", "natural", "noir", "neon", "paper"]
+
 mcp = FastMCP(
     "Kinetic",
-    instructions="""Default to Story mode. Use plan_storyboard with the user's idea and target seconds. Kinetic plans chapters and shots using local Qwen4. Check job_status and validate_cut, then let the user review the storyboard. Only render or lock shots when requested. Use generate_shot with asset signal for the special radio observatory film or umbra for a lens commercial. Never substitute a different asset. Never claim a render is complete before job_status reports complete.""",
+    instructions="""Default to Story mode. Use plan_storyboard with the user's idea and target seconds. For a new look on the current film, use restyle_storyboard after confirming all shots are unlocked. Kinetic plans chapters and shots using local Qwen4. Check job_status and validate_cut, then let the user review the storyboard. Only render or lock shots when requested. Use generate_shot with asset signal for the special radio observatory film or umbra for a lens commercial. Never substitute a different asset. Never claim a render is complete before job_status reports complete.""",
 )
 
 
 @mcp.tool()
-def plan_storyboard(brief: str, seconds: int = 180) -> dict:
+def plan_storyboard(brief: str, seconds: int = 180, style: Style = "original") -> dict:
     """Plan a story and render one still per shot. Use 6–300 seconds, 180 for three minutes. Returns a job ID. Wait for approval before rendering a movie."""
     return studio.start(
         "create",
         note=brief,
         asset="film",
         seconds=seconds,
+        style=style,
         quality="board",
         origin="MCP",
     )
@@ -43,7 +48,11 @@ def inspect_asset(asset: str = "film") -> dict:
 
 @mcp.tool()
 def generate_shot(
-    brief: str, asset: str = "film", quality: str = "board", seconds: int = 180
+    brief: str,
+    asset: str = "film",
+    quality: str = "board",
+    seconds: int = 180,
+    style: Style = "original",
 ) -> dict:
     """Direct a film with local Qwen4. Default film supports 6-300 seconds. Set asset=signal for a cinematic observatory short, umbra for the lens. Include visual instructions for each shot. quality: board, preview, project or final. Returns job ID."""
     if asset == "umbra" and (
@@ -59,6 +68,15 @@ def generate_shot(
         quality=quality,
         origin="MCP",
         seconds=seconds,
+        style=style,
+    )
+
+
+@mcp.tool()
+def restyle_storyboard(take: str, style: Style) -> dict:
+    """Rerender the current unlocked Story board in a different style. Keep its shots, timing and note without invoking Qwen4."""
+    return studio.start(
+        "restyle", base=take, style=style, quality="board", origin="MCP"
     )
 
 

@@ -24,6 +24,7 @@ from director import (
 )
 from render import read, run, write
 
+STYLES = ("original", "natural", "noir", "neon", "paper")
 STATE = HOME / "state.json"
 
 
@@ -61,11 +62,16 @@ def status(key):
         and not worker_alive(j["pid"])
     ):
         j.update(state="failed", error="Worker exited. Retry the job.")
+    j.setdefault("style", "original")
     return j
 
 
 def state():
-    return read(STATE, {"takes": [], "locks": [], "last": None})
+    db = read(STATE, {"takes": [], "locks": [], "last": None})
+    for take in db["takes"]:
+        if take["asset"].get("film"):
+            take.setdefault("style", "original")
+    return db
 
 
 def latest(db):
@@ -103,7 +109,10 @@ def start(
     origin="CLI",
     controls=None,
     seconds=180,
+    style="original",
 ):
+    if style not in STYLES:
+        raise ValueError("Unknown style. Choose " + ", ".join(STYLES))
     if (
         asset == "film"
         and action in ("create", "sample")
@@ -112,10 +121,12 @@ def start(
         raise ValueError("Choose a story duration of 6–300 seconds")
     if controls is not None and (action != "revise" or not isinstance(controls, dict)):
         raise ValueError("Controls require a shot revision")
-    if action not in ("create", "revise", "render", "sample"):
+    if action not in ("create", "revise", "render", "sample", "restyle"):
         raise ValueError("Invalid action")
     if quality is None:
-        quality = "board" if action in ("create", "sample") else "preview"
+        quality = "board" if action in ("create", "sample", "restyle") else "preview"
+    if action == "restyle" and quality != "board":
+        raise ValueError("Restyle creates a storyboard. Review it before exporting.")
     if quality not in ("preview", "board", "final", "project"):
         raise ValueError("Invalid quality")
     if not isinstance(note, str) or len(note) > 4000:
@@ -126,11 +137,23 @@ def start(
         db = state()
         if active(db):
             raise ValueError("A job is already running")
-        if action in ("revise", "render"):
+        if action in ("revise", "render", "restyle"):
             current = latest(db)
             asset = current["asset"]["name"]
             if base != current["id"]:
                 raise ValueError("Take changed. Reload before editing.")
+            inherited = current.get("style", "original")
+            if action == "restyle":
+                if not current["asset"].get("film"):
+                    raise ValueError("Only Story mode supports restyling")
+                if db["locks"]:
+                    raise ValueError("Unlock all shots before restyling the storyboard")
+                if style == inherited:
+                    raise ValueError("Choose a different style")
+                note = current["note"]
+                seconds = sum(s["seconds"] for s in current["shots"])
+            else:
+                style = inherited
             if action == "revise":
                 count = len(current["shots"])
                 if type(shot) != int or not 1 <= shot <= count:
@@ -142,7 +165,8 @@ def start(
                 raise ValueError(
                     "Unlock approved shots before generating an entirely new film"
                 )
-            inspect_asset(asset)
+            if not inspect_asset(asset).get("film") and style != "original":
+                raise ValueError("Only Story mode supports styles")
         key = uuid.uuid4().hex[:12]
         j = {
             "id": key,
@@ -151,6 +175,7 @@ def start(
             "base": base,
             "asset": asset,
             "target_seconds": seconds,
+            "style": style,
             "quality": quality,
             "note": note,
             "state": "running",
@@ -186,7 +211,7 @@ def worker(key):
 
     try:
         action = j["action"]
-        if action in ("revise", "render"):
+        if action in ("revise", "render", "restyle"):
             parent = latest(db)
             asset = parent["asset"]
             shots = parent["shots"]
@@ -195,13 +220,17 @@ def worker(key):
             shots = None
         if action == "render":
             take = parent
+            take.setdefault("style", "original")
         else:
             stats = None
             if asset.get("film"):
                 import film
             elif asset.get("story"):
                 import story
-            if action == "sample":
+            if action == "restyle":
+                progress(phase="Restyling storyboard")
+                designs = shots
+            elif action == "sample":
                 if asset.get("film"):
                     designs = film.defaults(j["target_seconds"])
                 else:
@@ -263,6 +292,7 @@ def worker(key):
                 "id": key,
                 "asset": asset,
                 "shots": designs,
+                "style": j["style"],
                 "stats": stats,
                 "note": j["note"],
                 "origin": j["origin"],
@@ -308,11 +338,15 @@ def check():
     comparisons = []
     if take["base"]:
         old = next(t for t in db["takes"] if t["id"] == take["base"])
+        restyled = take.get("style", "original") != old.get("style", "original")
         comparisons = [
-            i + 1 for i, (a, b) in enumerate(zip(old["shots"], take["shots"])) if a != b
+            i + 1
+            for i, (a, b) in enumerate(zip(old["shots"], take["shots"]))
+            if restyled or a != b
         ]
     return {
         "take": take["id"],
+        "style": take.get("style", "original"),
         "changed": comparisons,
         "frames": frame_counts(take),
         "locks": db["locks"],
@@ -330,6 +364,7 @@ if __name__ == "__main__":
             "create",
             "sample",
             "revise",
+            "restyle",
             "render",
             "status",
             "worker",
@@ -339,6 +374,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("note", nargs="?", default="")
     parser.add_argument("--asset", default="film")
+    parser.add_argument("--style", choices=STYLES, default="original")
     parser.add_argument("--seconds", type=int, default=180)
     parser.add_argument("--shot", type=int, default=3)
     parser.add_argument(
@@ -356,7 +392,11 @@ if __name__ == "__main__":
         if a.action == "status":
             j = status(a.note or state()["last"])
         else:
-            base = latest(state())["id"] if a.action in ("render", "revise") else None
+            base = (
+                latest(state())["id"]
+                if a.action in ("render", "revise", "restyle")
+                else None
+            )
             note = a.note
             if not note and a.action in ("create", "sample"):
                 if a.asset == "film":
@@ -365,10 +405,16 @@ if __name__ == "__main__":
                     note = film.BRIEF
                 else:
                     note = SIGNAL_BRIEF if a.asset == "signal" else BRIEF
-            quality = a.quality or (
-                "board" if a.action in ("create", "sample") else "preview"
+            j = start(
+                a.action,
+                note,
+                a.shot,
+                a.quality,
+                a.asset,
+                base,
+                seconds=a.seconds,
+                style=a.style,
             )
-            j = start(a.action, note, a.shot, quality, a.asset, base, seconds=a.seconds)
         print(json.dumps(j), flush=True)
         if a.wait:
             while j["state"] == "running":

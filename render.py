@@ -69,7 +69,11 @@ def prepare(folder, take, quality):
         samples = 4
     if asset.get("film"):
         samples = 6 if quality == "final" else 2
+    style = take.get("style", "original")
+    if asset.get("film") and style == "natural":
+        samples = 24 if quality == "final" else 8
     job = {
+        "style": style,
         "folder": str(folder),
         "shots": shots,
         "renders": [],
@@ -109,6 +113,8 @@ def prepare(folder, take, quality):
     elif asset["name"] not in ("umbra", "signal"):
         job["glb"] = str(ASSETS / asset["name"])
     version = digest(scene_script(take).read_text())
+    if asset.get("film"):
+        version = digest([version, style, (ROOT / "film_looks.py").read_text()])
     keys = []
     for i, (s, n) in enumerate(zip(shots, job["lengths"])):
         fingerprint = digest([i, s, width, samples, asset, version, job["engine"]])
@@ -225,7 +231,7 @@ def run(folder, take, quality, progress=lambda **d: None):
         if cinematic:
             from storyboard import publish
 
-            publish(folder, take["shots"])
+            publish(folder, take["shots"], job["style"])
     if quality in ("preview", "final"):
         progress(phase="Encoding film")
         frames = folder / "frames"
