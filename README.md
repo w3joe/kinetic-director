@@ -2,11 +2,13 @@
 
 Direct a 12-second product film in Blender, then change a single shot without losing the rest of the cut.
 
-[Watch the original cut](docs/media/First-Light.mp4) · [Watch the revision](docs/media/Revised.mp4) · [One-page brief](docs/Kinetic.pdf) · [Setup](docs/portable.md)
+[Watch in 1080p](docs/media/First-Light-1080p.mp4) · [Original preview](docs/media/First-Light.mp4) · [Watch the revision](docs/media/Revised.mp4) · [One-page brief](docs/Kinetic.pdf) · [Setup](docs/portable.md)
 
 ![Four frames from the First Light commercial showing the eclipse, lens rim, separated optics and final title](docs/media/board.jpg)
 
 **First Light** opens on a solar eclipse. A match cut turns the glowing circle into the front rim of UMBRA 50, a fictional cinema lens. The camera moves around the lens as the optics separate and settle back into place. A focus pull and animated title close the film.
+
+The 1080p film uses the initial lighting pass and final focus pull. The two smaller previews below use a separate lighting pass for the controlled revision test. All three have stereo audio.
 
 Try this last-minute client note.
 
