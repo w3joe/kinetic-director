@@ -21,7 +21,7 @@ The original treatment contains the prose story, audience throughline, continuit
 
 Auto chooses among five installed Blender looks. A custom art direction remains in the treatment. The preview can approximate it using palette, light, lenses and staging. Two named human figures can be shown separately or together. The shot inspector selects who moves, a gesture, placement in the frame, timing and the sound mix. Early and late change when motion develops. Score includes music, ambience keeps environmental sounds, and silence mutes the shot. The composer uses synthesized sounds. Specific sound cues and spoken performances in the text may require separate production.
 
-The figures are editable models for staging. They do not reproduce arbitrary clothing, close facial acting, finger motion or speech. Preview limitations are planning notes from the model, so check the actual frames for missing details. A new setting in the story does not automatically become a new Blender set. A trusted embedded GLB can supply a rigid subject.
+The editable figures support expressions, wardrobe variations, simple object exchanges and voice-driven mouth motion with the optional [sound kit](development.md). Exact finger motion and phoneme shapes remain approximate. Preview limitations are planning notes from the model, so check the actual frames for missing details. A new setting in the story does not automatically become a new Blender set. A trusted embedded GLB can supply a rigid subject.
 
 ## A quick review before rendering
 

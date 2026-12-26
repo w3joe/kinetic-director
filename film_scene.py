@@ -19,7 +19,10 @@ import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cast_scene
+import cinema_scene
 import film_looks
+import world_scene
 
 job = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 folder = Path(job["folder"])
@@ -574,6 +577,10 @@ def sky():
     drift = 0 if move == "static" else -0.025 * gate * d * direction
     key(sky, "location", (-drift * 0.5, 0, -d), 0)
     key(sky, "location", (drift * 0.5, 0, -d), 1)
+    # Keep the full 16:9 gate consistent between background CUDA renders
+    # and project playback. Legacy boards keep their in-camera matte.
+    if spec.get("cinema"):
+        return
     for side in [-1, 1]:
         ob = link("2.39:1", (GATE), (0, side * gate * (0.5 / 2.39 + 0.052), -1), cam)
         ob.rotation_euler.x = -pi / 2
@@ -1483,7 +1490,10 @@ def draw_subject():
     if subject == "none":
         return
     if actors := performers():
-        block_cast(actors)
+        if spec.get("performance"):
+            cast_scene.build(scene, spec, job, width)
+        else:
+            block_cast(actors)
         return
     parent = link(subject.title())
     if subject in job.get("imports", {}):
@@ -1576,6 +1586,12 @@ def camera():
             aim_z = 1.6
     if place == "studio" and subject == "none":
         aim_z = 2
+    interior_insert = subject == "none" and spec.get("world", {}).get("interior")
+    if interior_insert:
+        width = [9, 5, 2.5][size]
+        aim_z = 1.45
+    if subject in job.get("imports", {}) and spec.get("cinema"):
+        width = [9, 6.4, 3.7][size]
     offset = 0.145 if size == 0 and subject != "none" else 0
     if subject in ("drone", "ship") and action in ("travel", "arrive", "depart"):
         offset = 0
@@ -1591,7 +1607,7 @@ def camera():
     if placement and subject != "none":
         shift = 0.072 if action in ("arrive", "depart", "travel") else 0.146
         offset = {"left": shift, "center": 0, "right": -shift}[placement]
-    center = Vector((offset * width, 0, aim_z))
+    center = Vector((offset * width, 2 if interior_insert else 0, aim_z))
     distance = width / gate
     for i in range(13):
         t = i / 12
@@ -1678,7 +1694,10 @@ def make_set():
                     (t * 0.055 * length / 24, t * 0.035 * length / 24, -0.13),
                     t,
                 )
-    link(place.title(), instance("set", place))
+    if not spec.get("world", {}).get("interior"):
+        link(place.title(), instance("set", place))
+    if spec.get("world"):
+        world_scene.build(scene, spec, job)
     draw_subject()
     if (
         job.get("legacy_scenery", True)
@@ -1688,6 +1707,7 @@ def make_set():
         birds()
     if spec.get("title"):
         print_on_lens(spec["title"])
+    cinema_scene.build(scene, spec, job)
 
 
 setup(master, sum(lengths))
@@ -1750,6 +1770,7 @@ for render in job["renders"]:
     sc.render.resolution_y = render["width"] * 9 // 16
     sc.cycles.samples = render["samples"]
     sc.render.use_persistent_data = True
+    cinema_scene.check(sc, job, render)
     for frame_number in render["frames"]:
         dst = Path(render["directory"]) / f"{frame_number:04d}.png"
         if dst.exists():
@@ -1760,3 +1781,5 @@ for render in job["renders"]:
         dst.with_suffix(".tmp.png").replace(dst)
         print("FRAME", render["index"] + 1, frame_number, flush=True)
     sc.render.use_persistent_data = False
+
+cinema_scene.finish(cuts, job)

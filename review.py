@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import research
 import studio
 from director import ASSETS, BRIEF, HOME, ROOT, SIGNAL_BRIEF
 from render import binary
@@ -52,12 +53,19 @@ def snapshot():
     db = studio.state()
     last = studio.status(db["last"]) if db["last"] else None
     for take in db["takes"]:
+        # Per-frame motion capture data is served separately on demand.
+        take.pop("production", None)
         if take["asset"]["name"] == "film":
             for output in take["outputs"].values():
                 output["storyboardPdf"] = (
                     HOME / "outputs" / output["id"] / "storyboard.pdf"
                 ).is_file()
     return dict(
+        examples=[
+            {"key": f.stem, "title": json.loads(f.read_text())["treatment"]["title"]}
+            for f in sorted((ROOT / "examples").glob("*.json"))
+            if not f.is_symlink() and re.fullmatch(r"[a-z0-9_-]+", f.stem)
+        ],
         **db,
         job=last,
         defaultBrief=BRIEF,
@@ -93,16 +101,38 @@ class Server(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             n = int(self.headers["Content-Length"])
-            if not 0 < n < 32768:
+            if not 0 < n < 524288:
                 raise ValueError("Invalid request size")
             args = json.loads(self.rfile.read(n))
             if self.path == "/api/locks":
                 result = studio.locks(args["numbers"])
+            elif self.path == "/api/research":
+                result = research.research_story(args["topic"])
+            elif self.path == "/api/research/get":
+                result = {
+                    "research_id": args["research_id"],
+                    **research.get(args["research_id"]),
+                }
             elif self.path == "/api/write":
                 from film import develop
 
                 result = develop(
-                    args["note"], args["seconds"], args.get("style", "auto")
+                    args["note"],
+                    args["seconds"],
+                    args.get("style", "auto"),
+                    packet=research.select(args.get("research_id"), args.get("idea")),
+                )
+            elif self.path == "/api/example":
+                name = args["key"]
+                if not isinstance(name, str) or not re.fullmatch(
+                    r"[a-z0-9_-]{1,48}", name
+                ):
+                    raise ValueError("Select an example")
+                example = ROOT / "examples" / (name + ".json")
+                if example.is_symlink() or not example.is_file():
+                    raise ValueError("Unknown example")
+                result = studio.start(
+                    "stage", controls=json.loads(example.read_text()), origin="Review"
                 )
             elif self.path == "/api/start":
                 result = studio.start(**args, origin="Review")
@@ -143,7 +173,7 @@ class Server(BaseHTTPRequestHandler):
         if path == "/api/state":
             return self.reply(snapshot())
         if re.fullmatch(
-            r"/media/[a-f0-9]{12}/(First-Light\.(mp4|blend|wav)|board\.jpg|story\.txt|storyboard\.pdf|shot-(?:[1-9]|[1-3][0-9]|40)\.jpg|frames/[0-9]{4}\.png)",
+            r"/media/[a-f0-9]{12}/(First-Light\.(mp4|blend|wav)|board\.jpg|story\.txt|review\.json|production\.json|speech\.json|dialogue\.srt|storyboard\.pdf|shot-(?:[1-9]|[1-3][0-9]|40)\.jpg|frames/[0-9]{4}\.png)",
             path,
         ):
             file = HOME / "outputs" / path[7:]

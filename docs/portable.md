@@ -2,6 +2,8 @@
 
 Use a Linux ARM64 workstation with a working NVIDIA driver, a supported Perplexity account and space for both models, the Blender distribution and rendered frames. This guide targets the 128 GB GB10. Run the commands in Bash from the repository root. Keep model files and runtime dependencies outside the checkout.
 
+See [Research a film](development.md) for the optional online research workflow, voice installation, source handling, local quality checks and editing controls. If upgrading an existing MCP connection, reconnect it to refresh the tool list.
+
 ## Install the project
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), Python 3.11 or newer, [Node.js](https://nodejs.org/en/download) 22.12 or newer with npm, and FFmpeg with libx264. Verify that the shell can find the encoder and the GPU.

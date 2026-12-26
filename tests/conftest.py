@@ -21,6 +21,7 @@ def project(tmp_path, monkeypatch):
             monkeypatch.setattr(module, "ASSETS", assets)
     monkeypatch.setattr(studio, "STATE", home / "state.json")
     monkeypatch.setenv("KINETIC_ENGINE", "CYCLES")
+    monkeypatch.setenv("KINETIC_LOCK_DIR", str(tmp_path / "locks"))
     return SimpleNamespace(home=home, assets=assets)
 
 

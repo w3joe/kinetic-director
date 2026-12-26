@@ -11,6 +11,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+import research
 from director import (
     BRIEF,
     HOME,
@@ -100,6 +101,44 @@ def locks(numbers):
     return db["locks"]
 
 
+def load_plan(document):
+    """Rebuild derived data locally. A JSON file provides direction, never execution instructions."""
+    import film
+
+    if not isinstance(document, dict) or not isinstance(
+        document.get("treatment"), dict
+    ):
+        raise TypeError("Choose a Kinetic production JSON file")
+    raw = document["treatment"].copy()
+    title = raw.pop("title", "")
+    look = raw.pop("look", "original")
+    style = document.get("style", look)
+    if (
+        style not in STYLES
+        or look not in STYLES
+        or not isinstance(title, str)
+        or len(title) > 28
+    ):
+        raise ValueError("Invalid production look or title")
+    treatment = film.Treatment.model_validate(raw).model_dump(exclude_unset=True)
+    treatment.update(title=title, look=look)
+    shots = film.validate(document.get("shots"))
+    brief = document.get("brief", treatment["story"])
+    if not isinstance(brief, str) or len(brief) > 4000:
+        raise ValueError("Invalid brief")
+    result = {"shots": shots, "brief": brief, "treatment": treatment, "style": style}
+    if document.get("research"):
+        packet = dict(document["research"])
+        choice = packet.pop("selected", None)
+        if type(choice) != int or choice not in (1, 2, 3):
+            raise ValueError("Choose research idea 1, 2 or 3")
+        result["research"] = {
+            **research.Research.model_validate(packet).model_dump(),
+            "selected": choice,
+        }
+    return result
+
+
 def start(
     action,
     note="",
@@ -112,7 +151,21 @@ def start(
     seconds=180,
     style=None,
     draft=None,
+    research_id=None,
+    idea=None,
 ):
+    if (research_id is not None or idea is not None) and (
+        action != "create" or asset != "film"
+    ):
+        raise ValueError("Attach research to a new Story")
+    packet = research.select(research_id, idea)
+    if action == "stage":
+        controls = load_plan(controls)
+        note = controls["brief"]
+        packet = controls.get("research")
+        seconds = sum(s["seconds"] for s in controls["shots"])
+        asset, style = "film", controls["style"]
+        quality = quality or "board"
     creating_story = asset == "film" and action == "create"
     if draft is not None and (
         not creating_story
@@ -130,15 +183,27 @@ def start(
         and (type(seconds) != int or not 6 <= seconds <= 300)
     ):
         raise ValueError("Choose a story duration of 6–300 seconds")
-    if controls is not None and (action != "revise" or not isinstance(controls, dict)):
+    if controls is not None and (
+        action not in ("revise", "edit", "stage") or not isinstance(controls, dict)
+    ):
         raise ValueError("Controls require a shot revision")
-    if action not in ("create", "revise", "render", "sample", "restyle"):
+    if action not in (
+        "create",
+        "stage",
+        "revise",
+        "render",
+        "sample",
+        "restyle",
+        "edit",
+    ):
         raise ValueError("Invalid action")
     if quality is None:
-        quality = "board" if action in ("create", "sample", "restyle") else "preview"
+        quality = (
+            "board" if action in ("create", "sample", "restyle", "edit") else "preview"
+        )
     if action == "restyle" and quality != "board":
         raise ValueError("Restyle creates a storyboard. Review it before exporting.")
-    if quality not in ("preview", "board", "final", "project"):
+    if quality not in ("preview", "board", "final", "project", "draft", "animatic"):
         raise ValueError("Invalid quality")
     if not isinstance(note, str) or len(note) > 4000:
         raise ValueError("Maximum 4000 characters")
@@ -148,7 +213,7 @@ def start(
         db = state()
         if active(db):
             raise ValueError("A job is already running")
-        if action in ("revise", "render", "restyle"):
+        if action in ("revise", "render", "restyle", "edit"):
             current = latest(db)
             asset = current["asset"]["name"]
             if base != current["id"]:
@@ -165,6 +230,15 @@ def start(
                 seconds = sum(s["seconds"] for s in current["shots"])
             else:
                 style = inherited
+            if action == "edit":
+                if not current.get("treatment") or db["locks"]:
+                    raise ValueError(
+                        "Editing the full production requires an unlocked Story"
+                    )
+                if quality != "board":
+                    raise ValueError("Review the new storyboard before rendering")
+                edit_plan(current, controls)
+                note = current["note"]
             if action == "revise":
                 count = len(current["shots"])
                 if type(shot) != int or not 1 <= shot <= count:
@@ -195,6 +269,7 @@ def start(
             "origin": origin,
             "controls": controls,
             "draft": draft,
+            **({"research": packet} if packet else {}),
         }
         write(jobfile(key), j)
         with (HOME / "jobs" / f"{key}.log").open("w") as log:
@@ -212,6 +287,36 @@ def start(
         return j
 
 
+def edit_plan(parent, controls):
+    """A non-destructive recut or recast of a developed Story."""
+    import film
+
+    if not isinstance(controls, dict) or set(controls) not in ({"order"}, {"cast"}):
+        raise ValueError("Choose either a shot order or a revised cast")
+    treatment = parent["treatment"].copy()
+    shots = parent["shots"]
+    if "cast" in controls:
+        actors = controls["cast"]
+        if not isinstance(actors, list) or len(actors) != len(treatment["cast"]):
+            raise ValueError("Keep the same number of cast members")
+        actors = [
+            film.Actor.model_validate(a).model_dump(exclude_unset=True) for a in actors
+        ]
+        if [a["name"] for a in actors] != [a["name"] for a in treatment["cast"]]:
+            raise ValueError("Keep character names consistent with the story")
+        treatment["cast"] = actors
+    else:
+        order = controls["order"]
+        if (
+            not isinstance(order, list)
+            or not 1 <= len(order) <= 40
+            or any(type(k) != int or not 1 <= k <= len(shots) for k in order)
+        ):
+            raise ValueError("Use a list of 1–40 valid one-based shot numbers")
+        shots = [shots[k - 1] for k in order]
+    return film.validate(shots), treatment
+
+
 def worker(key):
     with mutex():
         j = status(key)
@@ -223,7 +328,7 @@ def worker(key):
 
     try:
         action = j["action"]
-        if action in ("revise", "render", "restyle"):
+        if action in ("revise", "render", "restyle", "edit"):
             parent = latest(db)
             asset = parent["asset"]
             shots = parent["shots"]
@@ -236,11 +341,17 @@ def worker(key):
         else:
             stats = None
             treatment = parent.get("treatment") if shots else None
+            packet = parent.get("research") if shots else j.get("research")
             if asset.get("film"):
                 import film
             elif asset.get("story"):
                 import story
-            if action == "restyle":
+            if action == "stage":
+                designs = j["controls"]["shots"]
+                treatment = j["controls"]["treatment"]
+            elif action == "edit":
+                designs, treatment = edit_plan(parent, j["controls"])
+            elif action == "restyle":
                 progress(phase="Restyling storyboard")
                 designs = shots
             elif action == "sample":
@@ -280,6 +391,7 @@ def worker(key):
                         style=j["style"],
                         treatment=treatment,
                         draft=j.get("draft"),
+                        **({"packet": packet} if packet else {}),
                     )
                     if not shots:
                         treatment = stats.pop("treatment")
@@ -302,7 +414,7 @@ def worker(key):
                     raise ValueError(
                         "Story duration must match the requested runtime and stay within 6–300 seconds."
                     )
-            if shots:
+            if shots and action != "edit":
                 if len(shots) != len(designs):
                     raise ValueError("A revision must preserve the number of shots")
                 for n, (a, b) in enumerate(zip(shots, designs), 1):
@@ -319,8 +431,20 @@ def worker(key):
                 "origin": j["origin"],
                 "base": j["base"],
                 "outputs": {},
+                **({"research": packet} if packet else {}),
             }
         if take["asset"].get("film") and action != "render":
+            if take.get("treatment"):
+                import production
+
+                take["brief"] = (
+                    parent.get("brief", parent["note"]) if shots else j["note"]
+                )
+                take["production"] = production.compile_plan(
+                    take,
+                    parent if shots else None,
+                    j["shot"] - 1 if action == "revise" else None,
+                )
             take["imports"] = {
                 s["subject"]: inspect_asset(s["subject"])["sha256"]
                 for s in take["shots"]
@@ -365,8 +489,10 @@ def check():
         comparisons = [
             i + 1
             for i, (a, b) in enumerate(zip(old["shots"], take["shots"]))
-            if restyled or a != b
+            if restyled or a != b or take.get("treatment") != old.get("treatment")
         ]
+        if len(old["shots"]) != len(take["shots"]):
+            comparisons = list(range(1, len(take["shots"]) + 1))
     return {
         "take": take["id"],
         "style": take.get("style", "original"),
@@ -376,6 +502,8 @@ def check():
         "shots": take["shots"],
         "treatment": take.get("treatment"),
         "outputs": take["outputs"],
+        "production": take.get("production"),
+        "research": take.get("research"),
         "asset": take["asset"],
     }
 
@@ -386,6 +514,8 @@ if __name__ == "__main__":
         "action",
         choices=[
             "create",
+            "stage",
+            "research",
             "write",
             "sample",
             "revise",
@@ -400,20 +530,31 @@ if __name__ == "__main__":
     parser.add_argument("note", nargs="?", default="")
     parser.add_argument("--asset", default="film")
     parser.add_argument("--style", choices=("auto", *STYLES))
+    parser.add_argument("--research-id")
+    parser.add_argument("--idea", type=int, choices=(1, 2, 3))
     parser.add_argument("--draft", help="Approved Story text for create")
     parser.add_argument("--seconds", type=int, default=180)
     parser.add_argument("--shot", type=int, default=3)
     parser.add_argument(
-        "--quality", default=None, choices=["board", "project", "preview", "final"]
+        "--quality",
+        default=None,
+        choices=["board", "project", "draft", "animatic", "preview", "final"],
     )
     parser.add_argument("--wait", action="store_true")
     a = parser.parse_args()
-    if a.action == "write":
+    if a.action == "research":
+        print(json.dumps(research.research_story(a.note), indent=2, ensure_ascii=False))
+    elif a.action == "write":
         import film
 
         print(
             json.dumps(
-                film.develop(a.note, a.seconds, a.style or "auto"),
+                film.develop(
+                    a.note,
+                    a.seconds,
+                    a.style or "auto",
+                    packet=research.select(a.research_id, a.idea),
+                ),
                 indent=2,
                 ensure_ascii=False,
             )
@@ -425,7 +566,13 @@ if __name__ == "__main__":
     elif a.action == "lock":
         print(locks([int(v) for v in a.note.split()]))
     else:
-        if a.action == "status":
+        if a.action == "stage":
+            j = start(
+                "stage",
+                controls=json.loads(Path(a.note).read_text()),
+                quality=a.quality,
+            )
+        elif a.action == "status":
             j = status(a.note or state()["last"])
         else:
             base = (
@@ -455,6 +602,8 @@ if __name__ == "__main__":
                 seconds=a.seconds,
                 style=a.style,
                 draft=a.draft,
+                research_id=a.research_id,
+                idea=a.idea,
             )
         print(json.dumps(j), flush=True)
         if a.wait:

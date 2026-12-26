@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Opt-in, pinned model files. Once installed, auditing is offline.
+set -euo pipefail
+root="${KINETIC_VISION:-$HOME/.local/share/kinetic-tools/vision}"
+mkdir -p "$root"
+cd "$root"
+test -x .venv/bin/python || uv venv -p 3.12 .venv
+uv pip install --python .venv/bin/python onnxruntime==1.32.0 'pillow>=11,<13' 'tokenizers>=0.21,<1'
+base="https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523"
+for f in tokenizer.json onnx/vision_model_quantized.onnx onnx/text_model_quantized.onnx; do
+    name=${f##*/}
+    if ! test -f "$name"; then
+        curl -fsSL --retry 3 "$base/$f" -o "$name.part"
+        mv "$name.part" "$name"
+    fi
+done
+sha256sum --check <<'SUMS'
+73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a  text_model_quantized.onnx
+f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd  tokenizer.json
+583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299  vision_model_quantized.onnx
+SUMS

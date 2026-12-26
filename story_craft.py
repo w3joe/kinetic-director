@@ -25,7 +25,8 @@ continuous prose with a beginning and an intended ending,
 not advice or a shot list. Finish every sentence. Scale its scope to the duration.
 Keep EACH other direction to a SINGLE sentence of at most 18 words.
 For 'cast' list up to two central human figures, first lead then partner,
-using their identifiers and designs from the story, height in metres.
+using their identifiers and designs from the story, height in metres. Give
+each a distinct voice (af/bf feminine, am/bm masculine) for consistent casting.
 Use an empty list when there are no humans. Never invent people to fill it. 'throughline' says
 what draws the audience on and what changes. 'continuity' names concrete
 features, positions or motifs that must stay recognizable. 'visual' describes
@@ -62,20 +63,26 @@ The chosen look is applied automatically. Never list the installed look as a
 missing detail in stand_in. Use ship for a sailboat at the
 coast or a spacecraft elsewhere. A coastal beacon is a lighthouse. Use none
 for an empty scene or a setting insert. Fixed buildings and trees stay put.
-Pulse is for a drone or beacon. Imported GLBs are rigid objects. A written
-performance, dialogue or sound cue does not create a rig or a voice track.
+Pulse is for a drone or beacon. Imported GLBs are rigid objects. Use studio for interiors. For set_design give a stable specific place name,
+then furnishings, weather and concrete details. Repeat the name for returning sets.
+Interior walls, windows, shelves, worktables, chairs, plants, clocks, lamps, counters,
+beds, benches, rails, luggage and street details are available. Use none for a room
+insert. In beat describe expressions, movements and prop changes in visible terms.
+Select emotion for the performing actor. For a spoken line give the actual words
+only in dialogue and identify speaker. Allow at most two words per second.
+Always use empty dialogue for silent, wordless, no-dialogue or non-verbal scenes.
+Use speech sparingly only when it serves the brief. The voice track supports English.
 Where available use lead or partner for the corresponding human figure and
 pair for both together. With pair, performer identifies WHO acts. Keep
 the other figure watching unless both act in unison. Use idle for
 stationary gestures, travel only when someone actually walks across the set.
-Keep screen direction stable unless a reversal is deliberate. These are simple blocking figures. They can walk,
-turn, reach or nod. They cannot perform detailed hand actions or speech.
+Keep screen direction stable unless a reversal is deliberate. The rig supports expressions, walking, turning, reaching, nodding and lip movement.
+Detailed finger gestures, touch and complex choreography can require edits.
 Choose the closest visible gesture for every human action. Reach includes
 extending a hand, offering or pointing. Nod is a head dip. Turn follows a
 gaze shift. Combine gestures with walking if needed. Rest means no gesture.
 For unrepresentable acting use the closest gesture and list missing details.
-For empty frames and nonhuman subjects select gesture rest. For interior
-previews studio is a bare stage. Only specified subjects appear.
+For empty frames and nonhuman subjects select gesture rest. Only specified subjects appear.
 Use a supplied matching GLB when available. When nothing matches, prefer an
 honest establishing image over casting an unrelated subject.
 """
@@ -108,4 +115,6 @@ def export_text(take):
         if shot.get("stand_in"):
             lines.append("Preview limitation — " + shot["stand_in"])
         at += shot["seconds"]
-    return "\n".join(lines) + "\n"
+    from research import bibliography
+
+    return "\n".join(lines) + "\n" + bibliography(take.get("research"))

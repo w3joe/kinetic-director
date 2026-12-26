@@ -168,9 +168,14 @@ def request(prompt, schema):
         {"Content-Type": "application/json"},
     )
     start = time.monotonic()
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
-        req, timeout=240
-    ) as r:
+    from resources import lease
+
+    with (
+        lease(),
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+            req, timeout=240
+        ) as r,
+    ):
         raw = json.load(r)
     if "qwen4" not in raw["model"].lower():
         raise ValueError("Expected Qwen4")

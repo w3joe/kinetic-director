@@ -4,6 +4,20 @@ Give Kinetic a premise and a running time. It plans a storyboard, renders a stil
 
 [The Last Beacon · 3 min](docs/media/The-Last-Beacon.mp4) · [Storyboard PDF](docs/media/Beacon-Storyboard.pdf) · [Last Signal · 30s](docs/media/Last-Signal-1080p.mp4) · [First Light · 12s](docs/media/First-Light-1080p.mp4) · [One-page brief](docs/Kinetic.pdf) · [Setup](docs/portable.md)
 
+## Research and direct a film
+
+[Research in Portable Computer](docs/development.md) · [Worlds and props](docs/world.md) · [Acting and capture](docs/cast.md) · [Cameras and inspection](docs/cinema.md)
+
+Ask local PPLX 27B in Perplexity Portable Computer to research a public topic, save the sources and propose three original story ideas. Choose one. Local Qwen4 develops the story and shot descriptions, and Blender builds editable sets, rigs and cameras. The film retains the selected pitch, sources and shot plan. Online discovery is optional. The private creative brief stays separate from the public search topic.
+
+### Three films made on the GB10
+
+[The Reckoning Hour · 3 min](docs/media/The-Reckoning-Hour.mp4) · [Terminus · 1 min](docs/media/Terminus.mp4) · [Halo · 30 s](docs/media/Halo.mp4)
+
+![A watchmaker follows a reversing clock, two performers conduct each other and a copper speaker turns in a studio](docs/media/Productions.jpg)
+
+These are 512 × 288 drafts at 24 rendered frames per second. Each began with [a local Qwen4 prompt](scripts/showcase.py). The [edited shot plans](examples) include manual staging, dialogue, casting and camera changes. The examples demonstrate the renderer independently of web research. The speaker is an original [procedural GLB](scripts/build_showcase_asset.py). Choose **New film → Story → Open a production or example** to rebuild a board. Install the speech kit before opening Terminus.
+
 ## Start with a story
 
 **New film → Story → Write story** turns a seed into editable prose. Leave the brief empty to let Kinetic invent a premise. Use **Plan storyboard** directly when you already have a brief. New stories start in **Auto**, which selects a preview look for the idea. You can also choose one explicitly. The story editor is independent of the five built-in looks.
@@ -43,7 +57,7 @@ The presets style the built-in sets, blocking figures and props. Imported GLBs r
 3. Lock approved shots. Click any unlocked shot and give a direction, or adjust the controls in the inspector. Use the duration slider to change the running time. Natural-language Story revisions preserve the shot’s duration.
 4. Select **Approve & render**, then **Start render**. Switch to **Playback** to watch the cut with stereo sound. Use **Render master** for 1080p or export the editable Blender project.
 
-Story makes stylized 3D animations and previsualizations. Its seven sets are city, mountains, forest, coast, desert, space and studio. Subjects include a drone, sailboat or spacecraft, planet, beacon, tree, cabin and landscape-only shots. Name a trusted local GLB file in the brief to cast your own object. The renderer uses structured controls, so a written beat can describe details such as weather or stunts that the image only suggests. Check the stills before rendering. Story supports up to two human blocking figures, with individual proportions, costumes, placement, walking, reaching, nodding and turning. Photoreal humans, unrestricted sets, detailed acting, voice generation and lip sync are outside this automatic workflow.
+Story makes stylised 3D films with seven base environments, procedural rooms and outdoor sets, a searchable prop catalogue and up to two rigged actors. Name a trusted embedded GLB in the brief to cast an object. The planner can write more than the stage can depict. Check actual frames for missing details, approximate hand contacts and simplified acting. Speech gestures follow volume rather than individual phonemes. Photorealistic humans and arbitrary architecture remain outside the built-in renderer.
 
 ## Last Signal
 
@@ -94,6 +108,9 @@ From the repository root, run `./review-local` for first-time setup and launch. 
 uv sync --frozen
 npm --prefix web ci
 npm --prefix web run build
+# Optional local voice, sound design and CLIP inspection kits
+./scripts/setup-speech
+./scripts/setup-vision
 .venv/bin/python review.py
 ```
 
@@ -121,6 +138,14 @@ We tested the supplied previews on a Dell Pro Precision GB10. The local Qwen4 wo
 These counts refer to the lossless frames before video compression. To verify your own pair of previews, run `.venv/bin/python scripts/verify_revision.py studio/outputs/ORIGINAL_JOB_ID studio/outputs/REVISION_JOB_ID --shot 3` with your two output directories. View the proof in the two films above. The review player starts muted. Enable sound to hear the synthesized score and lens clicks.
 
 ## CLI for development
+
+Try an edited production without calling a language model.
+
+```bash
+.venv/bin/python studio.py stage examples/hours.json --quality board --wait
+.venv/bin/python studio.py render --quality draft --wait
+```
+
 
 The CLI lets you exercise each stage independently of the Portable orchestrator. Run these commands in a second terminal, one at a time. The `create` and `revise` commands require the [local Qwen4 worker](docs/portable.md#start-the-qwen4-worker). The `sample` command uses a built-in preset.
 
@@ -151,10 +176,12 @@ Each successful job writes to `studio/outputs/<job-id>/`. The job ID identifies 
 | --- | --- |
 | `project` | Editable `First-Light.blend`, shot decisions and validation data |
 | `board` | Project, a still per shot, `board.jpg` and, in Story mode, `storyboard.pdf` |
+| `animatic` | Story timing check at 512 × 288 with six poses per second, each held for four frames |
+| `draft` | Story draft at 512 × 288 with all 24 frames per second |
 | `preview` | Board, 768 × 432 PNG sequence and `First-Light.mp4` |
 | `final` | Board, 1920 × 1080 PNG sequence and `First-Light.mp4` |
 
-Both movie exports run at 24 fps. Each job includes a separate stereo WAV. Blender builds with Audaspace also embed the soundtrack. The GB10 generated the original lens renders in Blender 5.1. We used an ARM64 Blender 5.3 build with Audaspace for all packed projects and the short film. Our separate interactive 5.1 viewer cannot play audio and warns when opening newer files. The review app opens a copy in `studio/edits/` to protect the master. Use the MP4 or the review player for sound. The render cache uses hard links for output frames. Copy a frame before editing its pixels. Save manual Blender changes as a separate file because subsequent Kinetic revisions rebuild the scenes from saved controls.
+Movie exports run at 24 fps. Each job includes a separate stereo WAV. Blender builds with Audaspace also embed the soundtrack. The GB10 generated the original lens renders in Blender 5.1. We used an ARM64 Blender 5.3 build with Audaspace for all packed projects and the short film. Our separate interactive 5.1 viewer cannot play audio and warns when opening newer files. The review app opens a copy in `studio/edits/` to protect the master. Use the MP4 or the review player for sound. The render cache uses hard links for output frames. Copy a frame before editing its pixels. Save manual Blender changes as a separate file because subsequent Kinetic revisions rebuild the scenes from saved controls.
 
 ## Bring your own product
 

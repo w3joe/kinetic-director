@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 import director
+import research
 import story_craft as craft
 
 BRIEF = (
@@ -34,7 +35,30 @@ class _Record(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
 
 
+class CameraOverrides(_Record):
+    exposure: float = Field(default=0, ge=-2, le=2)
+    saturation: float = Field(default=1, ge=0, le=1.5)
+    warmth: float = Field(default=0, ge=-1, le=1)
+    contrast: float = Field(default=0, ge=-1, le=1)
+    softness: float = Field(default=0.5, ge=0.1, le=1)
+    fill: float = Field(default=0.4, ge=0.05, le=1)
+    aperture: float = Field(default=4, ge=1.4, le=22)
+    focus: Literal["deep", "follow", "rack"] = "follow"
+    shutter: float = Field(default=0, ge=0, le=270)
+    viewpoint: Literal["eye", "low", "high"] = "eye"
+    handheld: float = Field(default=0, ge=0, le=1)
+    auto: bool = True
+
+
 class Shot(_Record):
+    set_design: str = Field(default="", max_length=180, pattern=r"^[^\r\n]*$")
+    emotion: Literal[
+        "neutral", "joy", "sorrow", "fear", "anger", "surprise", "doubt", "calm"
+    ] = "neutral"
+    speaker: Literal["lead", "partner", "narrator"] = "lead"
+    dialogue: str = Field(default="", max_length=200, pattern=r"^[^\r\n]*$")
+    camera_overrides: CameraOverrides = Field(default_factory=CameraOverrides)
+    capture: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,48}$")
     beat: str = Field(min_length=1, max_length=200, pattern=r"^[^\r\n]+$")
     chapter: ChapterName
     seconds: int = Field(ge=2, le=15)
@@ -63,6 +87,9 @@ class Shot(_Record):
 
 class Actor(_Record):
     name: ChapterName
+    voice: Literal[
+        "af_heart", "am_michael", "bf_emma", "bm_george", "af_bella", "am_puck"
+    ] = "af_heart"
     height: float = Field(ge=0.7, le=2.3)
     hair: Literal["short", "bob", "coil", "bun", "bare"]
     costume: Hex
@@ -640,6 +667,7 @@ def _schema(model):
             and (k != "pattern" or definition.get("pattern") == r"^#[0-9a-fA-F]{6}$")
         }
         for key, definition in spec["properties"].items()
+        if key not in ("camera_overrides", "capture")
     }
 
 
@@ -865,7 +893,7 @@ def _staging(shot, cast):
         if len(owners) == 1:
             shot["performer"] = owners[0]
     if not shot.get("stand_in"):
-        shot["stand_in"] = "Blocking figures show positions and gestures only."
+        shot["stand_in"] = "Stylised performance. Check hand contacts and eyelines."
     if shot.get("gesture", "rest") == "rest":
         text = shot["beat"].casefold()
         if not re.search(r"\b(no|not|never|without|refuses|doesn.t)\b", text):
@@ -886,7 +914,7 @@ def _staging(shot, cast):
     return shot
 
 
-def _plan(note, count, seconds, style, stats, draft=None):
+def _plan(note, count, seconds, style, stats, draft=None, packet=None):
     n = (count + 3) // 4
     sizes = [count // n + int(i < count % n) for i in range(n)]
     properties = _schema(Chapter)
@@ -922,7 +950,9 @@ def _plan(note, count, seconds, style, stats, draft=None):
         chapters = _chapters(chapters, note)
         if draft:
             result["treatment"]["story"] = draft
-        treatment = Treatment.model_validate(result["treatment"]).model_dump()
+        treatment = Treatment.model_validate(result["treatment"]).model_dump(
+            exclude_unset=True
+        )
         if result["look"] not in looks:
             raise ValueError("Use a permitted preview look")
         title = _film_title(result.get("title"), note, chapters[0]["event"])
@@ -948,6 +978,7 @@ def _plan(note, count, seconds, style, stats, draft=None):
         + "\nBrief: "
         + note
     )
+    outline += research.context(packet)
     if draft:
         outline += (
             "\nDirector-approved story. Keep its cast, events and ending. Plan coverage for this exact text.\n"
@@ -957,7 +988,7 @@ def _plan(note, count, seconds, style, stats, draft=None):
     return treatment, chapters, sizes
 
 
-def develop(note, seconds=180, style="auto", draft=None):
+def develop(note, seconds=180, style="auto", draft=None, packet=None):
     """Write the story before considering any limits of the 3D library."""
     if not isinstance(note, str) or not note.strip() or len(note) > 4000:
         raise ValueError("Provide a brief of 1 to 4000 characters")
@@ -969,13 +1000,71 @@ def develop(note, seconds=180, style="auto", draft=None):
         raise ValueError("Unknown preview look")
     count = _count(seconds, note)
     stats = {"model": director.MODEL, "seconds": 0, "tokens": 0, "calls": 0}
-    treatment, chapters, sizes = _plan(note, count, seconds, style, stats, draft)
+    treatment, chapters, sizes = _plan(
+        note, count, seconds, style, stats, draft, packet
+    )
     return {
         "treatment": treatment,
         "chapters": chapters,
         "sizes": sizes,
         "stats": stats,
     }
+
+
+def dialogue_pass(shots, note, treatment, stats):
+    """An explicitly requested spoken exchange may be absent in the initial shot list."""
+    roles = list(PEOPLE[: len(treatment.get("cast", []))]) + ["narrator"]
+    schema = _object(
+        {
+            "lines": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": min(6, len(shots)),
+                "items": _object(
+                    {
+                        "shot": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": len(shots),
+                        },
+                        "speaker": {"type": "string", "enum": roles},
+                        "text": {"type": "string", "minLength": 1, "maxLength": 150},
+                    }
+                ),
+            }
+        }
+    )
+
+    def parse(raw):
+        result = {}
+        for line in raw["lines"]:
+            idx = line["shot"] - 1
+            if (
+                not 0 <= idx < len(shots)
+                or idx in result
+                or line["speaker"] not in roles
+            ):
+                raise ValueError("Choose unique valid shot numbers and speakers")
+            if (
+                not line["text"].strip()
+                or len(line["text"].split()) > shots[idx]["seconds"] * 2
+            ):
+                raise ValueError(
+                    "Keep each line to under two words per second of shot duration"
+                )
+            result[idx] = line
+        if not result:
+            raise ValueError("Provide the requested lines")
+        return result
+
+    context = [
+        (i + 1, s["seconds"], s["subject"], s["beat"]) for i, s in enumerate(shots)
+    ]
+    prompt = f"Supply only the requested spoken lines. One speaker per shot. Use exact supplied lines where possible, two words per second maximum. Choose shots where the speaker is visible for dialogue. Brief {note}. Cast {treatment.get('cast')}. Shots (number, seconds, subject, beat) {context}"
+    for idx, line in _ask(prompt, schema, parse, stats).items():
+        shots[idx].update(dialogue=line["text"], speaker=line["speaker"])
+        if shots[idx].get("sound") == "silence":
+            shots[idx]["sound"] = "ambience"
 
 
 def design(
@@ -988,6 +1077,7 @@ def design(
     style="auto",
     treatment=None,
     draft=None,
+    packet=None,
 ):
     """Plan a new film, or revise one zero-based shot and preserve every other shot."""
     if not isinstance(note, str) or not note.strip() or len(note) > 4000:
@@ -1012,6 +1102,7 @@ def design(
             f"Revise shot {index + 1} of {len(old)} only, preserving every unrelated control, "
             f"chapter, and surrounding continuity. This shot lasts {duration} seconds. "
             + _subjects_prompt(choices)
+            + research.context(packet)
             + f"\nOriginal treatment: {json.dumps(treatment)}. Current preview look: {style}."
             + f"\nNeighbourhood for continuity: {json.dumps(context)}\n"
             + f"Replace this one record: {json.dumps(old[index])}\nDirector's change: {note}"
@@ -1044,6 +1135,9 @@ def design(
             shot["seconds"] = duration
             if shot == old[index]:
                 raise ValueError("The revision must change the requested shot")
+            for field in ("capture", "camera_overrides"):
+                if field in current:
+                    shot[field] = current[field]
             revised = old.copy()
             revised[index] = shot
             return validate(revised)
@@ -1053,7 +1147,7 @@ def design(
     count = _count(seconds, note)
     if progress:
         progress(phase="Qwen4 · writing the story and planning its look")
-    plan = develop(note, seconds, style, draft)
+    plan = develop(note, seconds, style, draft, packet)
     treatment, chapters, sizes = plan["treatment"], plan["chapters"], plan["sizes"]
     stats = plan["stats"]
     stats["treatment"] = treatment
@@ -1085,6 +1179,7 @@ def design(
             + f"\nThis chapter: {json.dumps(chapter)}"
             + f"\nPrior shot: {json.dumps(film[-1] if film else None)}"
             + f"\nOriginal brief: {note}"
+            + research.context(packet)
             + (
                 "\nThe supplied treatment story is approved and overrides earlier plot ideas."
                 if draft
@@ -1106,6 +1201,12 @@ def design(
             seen = {tuple(_words(s["beat"])) for s in film}
             for row in batch:
                 beat = _shot_beat(row, seen, len(film) + len(designs) + 1)
+                if re.search(
+                    r"\b(no (?:dialogue|speech|talking|voices?)|wordless|silent film)\b",
+                    note,
+                    re.IGNORECASE,
+                ):
+                    row["dialogue"] = ""
                 shot = Shot.model_validate({**row, **fixed, "beat": beat, "title": ""})
                 if shot.subject not in choices:
                     raise ValueError("Select a subject from the available set")
@@ -1114,6 +1215,22 @@ def design(
             return designs
 
         film.extend(_ask(prompt, schema, parse_batch, stats))
+    if (
+        not any(s.get("dialogue") for s in film)
+        and re.search(
+            r"\b(dialogue|spoken|conversation|exchange|narrat(?:or|ion)|voice[- ]?over)\b",
+            note,
+            re.IGNORECASE,
+        )
+        and not re.search(
+            r"\b(no|without|avoid|zero) (?:spoken )?(?:dialogue|speech|narration|voices?|conversation|lines?)\b|\b(wordless|silent film)\b",
+            note,
+            re.IGNORECASE,
+        )
+    ):
+        if progress:
+            progress(phase="Qwen4 · checking requested lines")
+        dialogue_pass(film, note, treatment, stats)
     film[-1]["title"] = title
     return _fit(film, seconds), stats
 

@@ -29,9 +29,11 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
+import { Production, Wave, type Actor, type Direction } from './Production'
+import { Research, References, type Packet } from './Research'
 import './style.css'
 
-type Shot = {
+type Shot = Direction & {
   rim: string
   key: string
   backdrop: string
@@ -67,6 +69,10 @@ type Output = {
   reused: number
   backend: string
   storyboardPdf?: boolean
+  waveform?: boolean
+  production?: boolean
+  subtitles?: boolean
+  inspection?: { issues: number; corrections: number }
 }
 const styles = {
   original: 'Original',
@@ -85,7 +91,7 @@ type Treatment = {
   visual: string
   sound: string
   look: FilmStyle
-  cast: { name: string }[]
+  cast: Actor[]
 }
 function StylePicker({
   value,
@@ -119,6 +125,7 @@ function StylePicker({
 }
 type Take = {
   treatment?: Treatment
+  research?: Packet
   style?: FilmStyle
   id: string
   base: string | null
@@ -130,6 +137,7 @@ type Take = {
   note: string
 }
 type State = {
+  examples?: { key: string; title: string }[]
   takes: Take[]
   locks: number[]
   assets: string[]
@@ -171,15 +179,24 @@ function mapFrame(at: number, from: number[], to: number[]) {
 }
 const fmt = (v: number) => String(v).padStart(2, '0')
 function output(t?: Take) {
-  return t && (t.outputs.final || t.outputs.preview || t.outputs.board || t.outputs.project)
+  return (
+    t &&
+    (t.outputs.final ||
+      t.outputs.preview ||
+      t.outputs.draft ||
+      t.outputs.animatic ||
+      t.outputs.board ||
+      t.outputs.project)
+  )
 }
 function movie(o?: Output) {
-  return o && ['preview', 'final'].includes(o.quality)
+  return o && ['preview', 'final', 'draft', 'animatic'].includes(o.quality)
 }
 function media(o: Output, name: string) {
   return '/media/' + o.id + '/' + name
 }
 function App() {
+  const [selection, setSelection] = useState<Packet>()
   const [sound, setSound] = useState(false)
   const [data, set] = useState<State>(),
     [error, err] = useState(''),
@@ -464,7 +481,7 @@ function App() {
       const obj = await res.json()
       if (!res.ok) throw Error(obj.error)
       showMenu(false)
-      if (path === 'start') {
+      if (path === 'start' || path === 'example') {
         window.scrollTo({ top: 0 })
         open(false)
         setRestyle(null)
@@ -564,7 +581,13 @@ function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          note: brief.trim() || 'Invent an original short story. Choose a fresh subject and setting.',
+          research_id: selection?.research_id,
+          idea: selection?.selected,
+          note:
+            brief.trim() ||
+            (selection
+              ? 'Develop the selected idea.'
+              : 'Invent an original short story. Choose a fresh subject and setting.'),
           seconds,
           style,
         }),
@@ -588,6 +611,7 @@ function App() {
     setStyle('auto')
     describe('')
     setStoryDraft(null)
+    setSelection(undefined)
     open(true)
     err('')
   }
@@ -629,11 +653,18 @@ function App() {
                 </a>
                 {movie(out) && (
                   <a href={media(out, 'First-Light.mp4')} download={filename + '.mp4'}>
-                    Film · {out.quality === 'final' ? '1080p' : '432p'}
+                    Film ·{' '}
+                    {out.quality === 'final'
+                      ? '1080p'
+                      : out.quality === 'animatic'
+                        ? '288p animatic'
+                        : out.quality === 'draft'
+                          ? '288p'
+                          : '432p'}
                   </a>
                 )}
                 <a href={media(out, 'First-Light.wav')} download={filename + '.wav'}>
-                  Score · WAV
+                  Soundtrack · WAV
                 </a>
                 {out.quality !== 'project' && (
                   <a href={media(out, 'board.jpg')} download={filename + '-board.jpg'}>
@@ -647,6 +678,34 @@ function App() {
                   >
                     Current frame · PNG
                   </a>
+                )}
+                {out.production && (
+                  <>
+                    <a href={media(out, 'production.json')} download={filename + '-production.json'}>
+                      Production bible
+                    </a>
+                    <a href={media(out, 'review.json')} download={filename + '-inspection.json'}>
+                      Quality report
+                    </a>
+                    {out.subtitles && (
+                      <a href={media(out, 'dialogue.srt')} download={filename + '.srt'}>
+                        Subtitles · SRT
+                      </a>
+                    )}
+                  </>
+                )}
+                {film && (
+                  <>
+                    <button disabled={readonly} onClick={() => render('animatic')}>
+                      Render quick animatic
+                    </button>
+                    <button disabled={readonly} onClick={() => render('draft')}>
+                      Render 288p · 24 fps
+                    </button>
+                    <button disabled={readonly} onClick={() => render('preview')}>
+                      Render 432p preview
+                    </button>
+                  </>
                 )}
                 {film && out.storyboardPdf && (
                   <a href={media(out, 'storyboard.pdf')} download={filename + '-storyboard.pdf'}>
@@ -786,10 +845,10 @@ function App() {
                   <button
                     className="accent"
                     disabled={readonly}
-                    onClick={() => render(movie(out) ? 'final' : 'preview')}
+                    onClick={() => render(movie(out) && out.quality !== 'animatic' ? 'final' : 'preview')}
                   >
                     <Check />
-                    {movie(out) ? 'Render master' : 'Approve & render'}
+                    {movie(out) && out.quality !== 'animatic' ? 'Render master' : 'Approve & render'}
                   </button>
                 )}
               </div>
@@ -804,6 +863,7 @@ function App() {
                   <h1>{filmTitle(take)}</h1>
                   {take.treatment && (
                     <>
+                      {take.research && <References packet={take.research} />}
                       <p className="storyProse">{take.treatment.story}</p>
                       <details className="treatment">
                         <summary>Story direction and continuity</summary>
@@ -992,6 +1052,7 @@ function App() {
                         </button>
                       ))}
                     </div>
+                    {out.waveform && <Wave id={out.id} />}
                     <i className="needle" style={{ left: (frame / endFrame) * 100 + '%' }} />
                   </div>
                 </div>
@@ -1004,6 +1065,11 @@ function App() {
                   : take.origin + ' · manual'}{' '}
               </span>
               <span>
+                {out.inspection && (
+                  <>
+                    {out.inspection.corrections} fixes · {out.inspection.issues} review notes ·{' '}
+                  </>
+                )}
                 {out.backend} · {out.seconds}s · {out.reused} cached frames
               </span>
             </div>
@@ -1092,6 +1158,24 @@ function App() {
             <div className="line">
               <SlidersHorizontal /> Inspector
             </div>
+            {film && take.treatment && (
+              <Production
+                key={take.id}
+                id={out.id}
+                hasBook={!!out.production}
+                cast={cast}
+                index={index}
+                shot={manual}
+                durations={take.shots.map((v) => v.seconds!)}
+                disabled={readonly}
+                locked={!!lock}
+                wholeLocked={!!data?.locks.length || pendingShots.length > 0}
+                patch={(d) => adjust({ ...draft, ...d })}
+                edit={(controls) =>
+                  post('start', { action: 'edit', controls, base: take.id, quality: 'board' })
+                }
+              />
+            )}
             <fieldset onFocus={() => play(false)} disabled={readonly || lock}>
               {film && (
                 <>
@@ -1385,6 +1469,12 @@ function App() {
                 <X />
               </button>
             </div>
+            {confirmQuality === 'animatic' && (
+              <p>
+                Quick animatic · 512 × 288. Six poses per second held on the 24 fps timeline. Sound and timing
+                keep their full duration.
+              </p>
+            )}
             <p>
               Render {shots.length} saved {shots.length === 1 ? 'shot' : 'shots'} at 24 fps for a total of{' '}
               {clock(total / 24)}. This {confirmQuality === 'final' ? '1080p master' : 'preview'} contains{' '}
@@ -1486,6 +1576,55 @@ function App() {
             )}
             {asset === 'film' && (
               <>
+                <details className="scripts">
+                  <summary>Open a production or example</summary>
+                  <p>
+                    Build an editable storyboard from a saved shot plan. Changes to the current brief are not
+                    used.
+                  </p>
+                  <div>
+                    {data?.examples?.map((e) => (
+                      <button disabled={busy} key={e.key} onClick={() => post('example', { key: e.key })}>
+                        {e.title}
+                      </button>
+                    ))}
+                  </div>
+                  <label>
+                    Production JSON
+                    <input
+                      disabled={busy}
+                      type="file"
+                      accept=".json"
+                      onChange={async (e) => {
+                        const file = e.currentTarget.files?.[0]
+                        e.currentTarget.value = ''
+                        if (!file) return
+                        try {
+                          if (file.size > 16 * 1024 * 1024)
+                            throw Error('Choose a production file under 16 MB')
+                          const { brief, style, treatment, shots, research } = JSON.parse(await file.text())
+                          await post('start', {
+                            action: 'stage',
+                            controls: { brief, style, treatment, shots, research },
+                          })
+                        } catch (ex) {
+                          err(String(ex))
+                        }
+                      }}
+                    />
+                  </label>
+                </details>
+                <Research
+                  selection={selection}
+                  setSelection={setSelection}
+                  disabled={!!busy || storyDraft !== null}
+                />
+                {selection?.selected && (
+                  <div className="ideaNotice">
+                    Using “{selection.ideas[selection.selected - 1].title}” with your brief.{' '}
+                    {storyDraft !== null ? 'Clear the draft to switch ideas.' : ''}
+                  </div>
+                )}
                 <div className="brief-label">Visual style</div>
                 <StylePicker value={style} onChange={setStyle} auto={() => setStyle('auto')} />
               </>
@@ -1582,13 +1721,17 @@ function App() {
                     disabled={
                       busy ||
                       !validRuntime ||
-                      (storyDraft !== null ? storyDraft.trim().length < 12 : !brief.trim()) ||
+                      (storyDraft !== null ? storyDraft.trim().length < 12 : !brief.trim() && !selection) ||
                       !!data?.locks.length
                     }
                     onClick={() =>
                       post('start', {
                         action: 'create',
-                        note: brief.trim() || 'Follow the approved story.',
+                        research_id: selection?.research_id,
+                        idea: selection?.selected,
+                        note:
+                          brief.trim() ||
+                          (selection ? 'Develop the selected idea.' : 'Follow the approved story.'),
                         draft: storyDraft?.trim() || undefined,
                         asset,
                         style,

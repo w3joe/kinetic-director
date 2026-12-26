@@ -61,6 +61,8 @@ def prepare(folder, take, quality):
         raise ValueError("Asset changed. Start a fresh take.")
     width, samples = {
         "preview": (768, 6),
+        "animatic": (512, 2),
+        "draft": (512, 2),
         "final": (1920, 12),
         "board": (768, 6),
         "project": (768, 6),
@@ -72,6 +74,10 @@ def prepare(folder, take, quality):
     style = take.get("style", "original")
     if asset.get("film") and style == "natural":
         samples = 24 if quality == "final" else 8
+    if quality in ("draft", "animatic"):
+        if not asset.get("film"):
+            raise ValueError("Animatics require Story mode")
+        samples = 2 if style == "natural" else 1
     job = {
         "style": style,
         "folder": str(folder),
@@ -116,6 +122,10 @@ def prepare(folder, take, quality):
         # Older boards used implicit scenic extras. Never add characters
         # or foreground props from the demo to a new treatment.
         job["legacy_scenery"] = not take.get("treatment")
+        if take.get("treatment"):
+            import production
+
+            production.apply(job, take)
         job["imports"] = {}
         for subject in {
             s["subject"] for s in shots if s["subject"].lower().endswith(".glb")
@@ -134,6 +144,16 @@ def prepare(folder, take, quality):
                 style,
                 job["legacy_scenery"],
                 (ROOT / "film_looks.py").read_text(),
+                *[
+                    (ROOT / f).read_text()
+                    for f in (
+                        "world_scene.py",
+                        "cast_scene.py",
+                        "cinema_scene.py",
+                        "visual_review.py",
+                        "soundtrack.py",
+                    )
+                ],
             ]
         )
     keys = []
@@ -151,6 +171,8 @@ def prepare(folder, take, quality):
         frames = {"board": [job["board"][i]], "project": []}.get(
             quality, list(range(1, n + 1))
         )
+        if quality == "animatic":
+            frames = sorted({*range(1, n + 1, 4), job["board"][i]})
         job["renders"].append(
             {
                 "index": i,
@@ -164,12 +186,28 @@ def prepare(folder, take, quality):
 
 
 def run(folder, take, quality, progress=lambda **d: None):
+    from resources import lease
+
+    with lease(progress):
+        return _run(folder, take, quality, progress)
+
+
+def _run(folder, take, quality, progress):
     started = time.monotonic()
     folder.mkdir(parents=True, exist_ok=True)
     job, keys = prepare(folder, take, quality)
-    write(folder / "job.json", job)
     progress(phase="Composing soundtrack")
-    soundtrack(folder, take)
+    sound = None
+    review = None
+    if take.get("treatment"):
+        import production
+
+        book = take.get("production") or production.compile_plan(take)
+        write(folder / "production.json", dict(book, shots=take["shots"]))
+        sound = production.audio(folder, job, book, HOME)
+    if sound is None:
+        soundtrack(folder, take)
+    write(folder / "job.json", job)
     total = sum(len(t["frames"]) for t in job["renders"])
     reused = sum(
         (Path(t["directory"]) / f"{i:04}.png").exists()
@@ -230,6 +268,10 @@ def run(folder, take, quality, progress=lambda **d: None):
         and max(abs(a - b) for a, b in zip(centers[2], centers[3])) > 0.01
     ):
         raise ValueError("Mismatched camera centers")
+    if take.get("treatment"):
+        from visual_review import report as inspect_frames
+
+        review = inspect_frames(folder, job)
     if quality != "project":
         cinematic = take["asset"].get("film")
         cols = (
@@ -255,7 +297,15 @@ def run(folder, take, quality, progress=lambda **d: None):
             from storyboard import publish
 
             publish(folder, take["shots"], job["style"])
-    if quality in ("preview", "final"):
+        if review and review.get("shots") and production.ready("vision"):
+            progress(phase="Checking staging with local CLIP")
+            try:
+                production.invoke("vision", "vision.py", folder.resolve())
+                review = read(folder / "review.json")
+            except (OSError, subprocess.SubprocessError):
+                review["vision"] = "Unavailable. Geometry and image checks only."
+                write(folder / "review.json", review)
+    if quality in ("preview", "final", "draft", "animatic"):
         progress(phase="Encoding film")
         frames = folder / "frames"
         frames.mkdir(exist_ok=True)
@@ -265,7 +315,8 @@ def run(folder, take, quality, progress=lambda **d: None):
                 n += 1
                 dst = frames / f"{n:04}.png"
                 if not dst.exists():
-                    os.link(HOME / "cache" / key / f"{j:04}.png", dst)
+                    src = 1 + ((j - 1) // 4) * 4 if quality == "animatic" else j
+                    os.link(HOME / "cache" / key / f"{src:04}.png", dst)
         encode(folder, take)
     result = {
         "backend": report["backend"],
@@ -275,6 +326,12 @@ def run(folder, take, quality, progress=lambda **d: None):
         "reused": reused,
         "seconds": round(time.monotonic() - started, 2),
     }
+    if review:
+        result["inspection"] = {k: v for k, v in review.items() if k != "shots"}
+        result["production"] = True
+    if sound:
+        result["subtitles"] = any(sound["cues"])
+        result["waveform"] = True
     write(folder / "result.json", result)
     return result
 
