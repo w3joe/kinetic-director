@@ -144,6 +144,7 @@ def inspect_asset(name="umbra"):
 
 def request(prompt, schema):
     port = int(os.getenv("KINETIC_PORT", "8094"))
+    writing = "treatment" in schema.get("properties", {})
     data = {
         "model": MODEL,
         "messages": [
@@ -153,8 +154,8 @@ def request(prompt, schema):
             },
             {"role": "user", "content": prompt},
         ],
-        "temperature": 0.25,
-        "max_tokens": 2400,
+        "temperature": 0.74 if writing else 0.25,
+        "max_tokens": 3600 if writing else 2400,
         "chat_template_kwargs": {"enable_thinking": False},
         "response_format": {
             "type": "json_schema",

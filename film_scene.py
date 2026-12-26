@@ -70,9 +70,11 @@ def setup(sc, frames):
     sc.view_settings.look = "None"
     if natural:
         sc.cycles.samples = 24
-        sc.cycles.max_bounces = 1
-        sc.cycles.diffuse_bounces = 0
-        sc.cycles.glossy_bounces = 1
+        sc.cycles.use_denoising = True
+        sc.cycles.denoiser = "OPENIMAGEDENOISE"
+        sc.cycles.max_bounces = 3
+        sc.cycles.diffuse_bounces = 2
+        sc.cycles.glossy_bounces = 2
         sc.cycles.sample_clamp_indirect = 5
         sc.view_settings.view_transform = "AgX"
         sc.view_settings.look = "AgX - Medium High Contrast"
@@ -1281,20 +1283,175 @@ def practical(parent, pos, kind):
         key(lamp, "scale", (k,) * 3, t)
 
 
+def progress_time(t):
+    """Redistribute an action without changing its endpoints or the edit."""
+    timing = spec.get("timing")
+    return 1 - (1 - t) ** 2 if timing == "early" else t * t if timing == "late" else t
+
+
+def performers():
+    if subject == "pair":
+        return job["cast"][:2]
+    if subject in ("lead", "partner"):
+        return [job["cast"][int(subject == "partner")]]
+    return []
+
+
+def block_cast(actors):
+    # Normalized to one metre. Segment pivots belong to the individual rig,
+    # so the pose and timing remain editable even when two people share a shot.
+    stage = Geo()
+    stage.box((0, 0, -0.065), (5.8, 2.45, 0.13), base_shadow + 0.035)
+    link("Blocking floor", stage.build("Deck"))
+    for index, actor in enumerate(actors):
+        scale = actor["height"]
+        costume, hair, skin = [rgb(actor[k]) for k in ("costume", "hair_color", "skin")]
+        ink = rgb("#222437")
+        trim = mix(costume, rgb("#F3EBD3"), 0.64)
+        side = 1 if index == 0 else -1
+        pair = len(actors) == 2
+        role = spec.get("performer", "lead")
+        acting = not pair or role in ("both", ("lead", "partner")[index])
+        moving = acting and action in ("travel", "arrive", "depart")
+        exchange = pair and role != "both"
+        root = link(actor["name"])
+        root.scale = (scale,) * 3
+        facing = -1 if spec.get("placement") == "right" else 1
+        if exchange:
+            facing = side
+        root.rotation_euler.z = radians(
+            68 * facing if moving else (side * 58 if pair else facing * 22)
+        )
+        body = Geo()
+        body.tube((0, 0, 0.463), (0, 0, 0.73), 0.094, costume, 24, 0.109)
+        body.sphere((0, 0, 0.725), (0.125, 0.093, 0.065), costume, 24)
+        body.tube((0, 0, 0.471), (0, 0, 0.49), 0.096, trim, 24)
+        body.tube((0, 0, 0.765), (0, 0, 0.842), 0.043, skin, 20)
+        body.tube((0, 0, 0.766), (0, 0, 0.793), 0.064, trim, 24)
+        for z in (0.706, 0.665, 0.624):
+            body.sphere((0, -0.109, z), (0.006, 0.004, 0.006), trim, 10)
+        link("Costume", body.build("Costume"), parent=root)
+        face = Geo()
+        face.sphere((0, 0, 0.077), (0.081, 0.082, 0.099), skin, 28)
+        face.sphere((0, -0.081, 0.059), (0.011, 0.013, 0.013), skin, 16)
+        face.sphere((0, -0.077, 0.034), (0.016, 0.003, 0.003), ink, 12)
+        for sign in (-1, 1):
+            face.sphere((0.078 * sign, 0, 0.063), (0.013, 0.012, 0.021), skin, 12)
+            face.sphere((0.032 * sign, -0.076, 0.075), (0.008, 0.006, 0.011), ink, 16)
+            face.sphere(
+                (0.032 * sign - 0.002, -0.082, 0.079),
+                (0.002, 0.002, 0.002),
+                rgb("#FFFFFF"),
+                8,
+                0,
+            )
+            face.tube(
+                (0.022 * sign, -0.078, 0.095),
+                (0.044 * sign, -0.065, 0.096),
+                0.003,
+                hair,
+                10,
+            )
+        cut = actor["hair"]
+        if cut != "bare":
+            face.sphere((0, 0.017, 0.126), (0.089, 0.086, 0.062), hair, 24)
+            face.sphere((0, 0.049, 0.081), (0.081, 0.05, 0.085), hair, 20)
+            if cut == "bun":
+                face.sphere((0, 0.089, 0.151), (0.056, 0.055, 0.053), hair, 20)
+            if cut == "bob":
+                for sign in (-1, 1):
+                    face.sphere(
+                        (0.078 * sign, 0.014, 0.08), (0.023, 0.064, 0.082), hair, 20
+                    )
+            if cut == "coil":
+                for i in range(13):
+                    a = tau * i / 13
+                    face.sphere(
+                        (0.073 * sin(a), 0.073 * cos(a), 0.136 + 0.012 * sin(3 * a)),
+                        (0.036, 0.036, 0.037),
+                        hair,
+                        14,
+                    )
+        head = link("Gaze", face.build("Face"), (0, -0.005, 0.818), root)
+        limbs = []
+        for sign in (-1, 1):
+            arm = Geo()
+            arm.tube((0, 0, 0), (0, 0, -0.157), 0.046, costume, 16, 0.032)
+            arm.sphere((0, 0, 0), (0.046,) * 3, costume, 16)
+            shoulder = link(
+                "Shoulder", arm.build("Sleeve"), (0.119 * sign, 0, 0.72), root
+            )
+            sleeve = Geo()
+            sleeve.sphere((0, 0, 0), (0.033,) * 3, costume)
+            sleeve.tube((0, 0, 0), (0, 0, -0.136), 0.033, costume, 16, 0.024)
+            sleeve.tube((0, 0, -0.136), (0, 0, -0.147), 0.025, trim, 16)
+            sleeve.sphere((0, 0, -0.178), (0.023, 0.028, 0.042), skin)
+            fore = link("Elbow", sleeve.build("Forearm"), (0, 0, -0.157), shoulder)
+            leg = Geo()
+            leg.tube((0, 0, 0), (0, 0, -0.216), 0.052, ink, 16, 0.039)
+            leg.sphere((0, 0, 0), (0.052,) * 3, ink)
+            hip = link("Hip", leg.build("Thigh"), (0.054 * sign, 0, 0.47), root)
+            calf = Geo()
+            calf.sphere((0, 0, 0), (0.039,) * 3, ink)
+            calf.tube((0, 0, 0), (0, 0, -0.212), 0.039, ink, 16, 0.028)
+            calf.sphere((0, -0.019, -0.222), (0.035, 0.068, 0.032), costume)
+            knee = link("Knee", calf.build("Shin"), (0, 0, -0.216), hip)
+            limbs.append((sign, shoulder, fore, hip, knee))
+        gesture = spec.get("gesture", "rest") if acting else "rest"
+        distance = min(width * 0.34, 2.45 if pair else 3.2) if moving else 0
+        if exchange:
+            distance = min(distance, 0.54)
+        steps = distance / (0.56 * scale)
+        keys = min(length - 1, max(24, round(steps * 20)))
+        for k in range(keys + 1):
+            t = k / keys
+            u = progress_time(t)
+            if action == "arrive":
+                u = 1 - (1 - u) ** 2
+            elif action == "depart":
+                u = u * u
+            wave = sin(tau * steps * u)
+            lift = sin(pi * u) ** 2
+            delay = 0.15 if pair and index and role == "both" else 0
+            response = sin(pi * max(0, u - delay) / (1 - delay)) ** 2
+            x = (-0.47 * side if pair else 0) + facing * (u - 0.5) * distance
+            z = -0.02 * wave**2 if moving else 0.002 * sin(tau * length * t / 81)
+            key(root, "location", (x, 0, scale * z), t)
+            nod = 0.31 * response if gesture == "nod" else 0
+            turn = 0.62 * response * side if gesture == "turn" else 0
+            if exchange or (pair and not moving):
+                nod += 0.65 * (scale - actors[1 - index]["height"])
+            key(head, "rotation_euler", (nod, 0.035 * lift, turn), t)
+            for sign, shoulder, fore, hip, knee in limbs:
+                swing = sign * wave
+                reach = response if gesture == "reach" and sign == side else 0
+                bend = 0.36 * max(0, sign * cos(tau * steps * u)) if moving else 0
+                key(hip, "rotation_euler", (-0.335 * swing - bend * 0.5, 0, 0), t)
+                key(knee, "rotation_euler", (bend, 0, 0), t)
+                key(
+                    shoulder,
+                    "rotation_euler",
+                    (0.26 * swing - reach * 0.93, -sign * 0.113, 0),
+                    t,
+                )
+                key(fore, "rotation_euler", (-0.14 - 0.63 * reach, 0, 0), t)
+
+
 def fly(parent):
     distance = width * (
         0.52 if framing == "wide" else 0.35 if framing == "medium" else 0.11
     )
     for i in range(17):
         t = i / 16
-        u = t * t * (3 - 2 * t)
+        phase = progress_time(t)
+        u = phase * phase * (3 - 2 * phase)
         x, z = 0, 0
         if action == "travel":
-            x = (t - 0.5) * distance
+            x = (phase - 0.5) * distance
         elif action == "arrive":
-            x = -distance * 0.84 * (1 - t) ** 2.55
+            x = -distance * 0.84 * (1 - phase) ** 2.55
         elif action == "depart":
-            x = distance * 0.925 * t**2
+            x = distance * 0.925 * phase**2
         elif action == "rise":
             z = width * 0.175 * (u - 0.5)
         if subject == "drone":
@@ -1325,6 +1482,9 @@ def fly(parent):
 def draw_subject():
     if subject == "none":
         return
+    if actors := performers():
+        block_cast(actors)
+        return
     parent = link(subject.title())
     if subject in job.get("imports", {}):
         imported(parent)
@@ -1342,6 +1502,8 @@ def draw_subject():
             glow(obj, (0, -1.69, 1.5), 1.96, rim * 0.60)
     if subject not in {"tree", "cabin", "beacon"}:
         fly(parent)
+    if not job.get("legacy_scenery", True):
+        return
     if place == "coast" and subject in {"ship", "drone"} and action == "arrive":
         perch = link("Headland", instance("prop", "beacon"), (width * 0.37, 5, 0))
         perch.scale = (0.82,) * 3
@@ -1417,11 +1579,24 @@ def camera():
     offset = 0.145 if size == 0 and subject != "none" else 0
     if subject in ("drone", "ship") and action in ("travel", "arrive", "depart"):
         offset = 0
+    actors = performers()
+    if actors:
+        tallest = max(a["height"] for a in actors)
+        shortest = min(a["height"] for a in actors)
+        aim_z = [tallest * 0.53, tallest * 0.734, (shortest + tallest) * 0.436][size]
+        width = max(tallest * [3.29, 1.96, 0.87][size], 2.22 if len(actors) > 1 else 0)
+        width = max(width, (tallest - aim_z + 0.105) * 5.1)
+        offset = 0
+    placement = spec.get("placement")
+    if placement and subject != "none":
+        shift = 0.072 if action in ("arrive", "depart", "travel") else 0.146
+        offset = {"left": shift, "center": 0, "right": -shift}[placement]
     center = Vector((offset * width, 0, aim_z))
     distance = width / gate
     for i in range(13):
         t = i / 12
-        u = 0.25 * t + 0.75 * t * t * (3 - 2 * t)
+        phase = progress_time(t)
+        u = 0.25 * phase + 0.75 * phase * phase * (3 - 2 * phase)
         if move == "static":
             u = 0.5
         target = center.copy()
@@ -1433,6 +1608,12 @@ def camera():
         y = -radius * cos(angle)
         if move == "track":
             dx = (u - 0.5) * width * (0.29 if action == "travel" else 0.23 * direction)
+            if spec.get("placement") == "right" and subject in (
+                "lead",
+                "partner",
+                "pair",
+            ):
+                dx = -dx
             x += dx
             target.x += dx * 0.59
         if move == "crane":
@@ -1448,6 +1629,12 @@ def camera():
         if subject == "drone" and action == "depart":
             target.x += u * width * 0.082
         pos = Vector((center.x + x, y, max(0.45, aim_z + dz)))
+        if natural and size > 0 and subject != "none" and not spec.get("title"):
+            # Keep the principal action sharp on a dolly. In-camera titles
+            # are mounted near the lens and require deep focus.
+            cam.data.dof.use_dof = True
+            cam.data.dof.aperture_fstop = 2.8 if size == 2 else 5.6
+            key(cam.data.dof, "focus_distance", (pos - target).length, t)
         key(cam, "location", pos, t)
         key(
             cam, "rotation_euler", (target - pos).to_track_quat("-Z", "Y").to_euler(), t
@@ -1493,7 +1680,11 @@ def make_set():
                 )
     link(place.title(), instance("set", place))
     draw_subject()
-    if place in {"mountains", "coast", "forest", "desert"} and framing != "close":
+    if (
+        job.get("legacy_scenery", True)
+        and place in {"mountains", "coast", "forest", "desert"}
+        and framing != "close"
+    ):
         birds()
     if spec.get("title"):
         print_on_lens(spec["title"])
@@ -1513,6 +1704,7 @@ for idx, (spec, length) in enumerate(zip(job["shots"], lengths, strict=True)):
     scene.camera = cam
     scene["Direction"] = spec["beat"]
     scene["Chapter"] = spec["chapter"]
+    scene["Preview limitations"] = spec.get("stand_in", "")
     scene["Visual style"] = style
     make_set()
     scene.frame_set(1)

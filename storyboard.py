@@ -86,7 +86,15 @@ def publish(folder, shots, style="original"):
             bold,
             amber,
         )
-        text(x + 136, y + 10, shot["chapter"], 12, bold, ink, 325)
+        text(
+            x + 136,
+            y + 10,
+            shot["chapter"],
+            12,
+            bold,
+            ink,
+            225 if shot.get("stand_in") else 325,
+        )
         pdf.drawImage(
             str(folder / f"shot-{i + 1}.jpg"), x, height - y - 280, 462, 259.875
         )
@@ -94,6 +102,8 @@ def publish(folder, shots, style="original"):
         text(x, y + 297, meta, 10, bold, muted, 460)
         for line, content in enumerate(simpleSplit(shot["beat"], regular, 11, 462)[:3]):
             text(x, y + 315 + 14 * line, content)
+        if shot.get("stand_in"):
+            text(x + 370, y + 10, "STAND-IN", 9, bold, amber)
         at += shot["seconds"]
         if i % 4 == 3 or i + 1 == len(shots):
             pdf.showPage()

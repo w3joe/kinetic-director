@@ -137,3 +137,42 @@ def test_short_cache_is_local_to_retimed_scene(project):
     assert [n for n, (a, b) in enumerate(zip(keys, changed), 1) if a != b] == [2]
     assert board["lengths"] == [168, 192, 216, 192]
     assert [block["frames"][0] for block in board["renders"]] == board["board"]
+
+
+def test_cast_changes_only_invalidate_affected_frames(project):
+    import film
+
+    actor = {
+        "name": "A",
+        "height": 1.6,
+        "hair": "short",
+        "costume": "#123456",
+        "hair_color": "#101010",
+        "skin": "#BB8560",
+    }
+    cast = [actor, dict(actor, name="B")]
+    shots = film.defaults(15)
+    shots[0]["subject"] = "pair"
+    take = {
+        "shots": shots,
+        "treatment": {"cast": cast},
+        "asset": director.inspect_asset("film"),
+    }
+    _, before = render.prepare(project.home, take, "board")
+    actor["costume"] = "#77BBCC"
+    _, after = render.prepare(project.home, take, "board")
+    assert before[0] != after[0] and before[1] == after[1]
+    cast.pop()
+    with pytest.raises(ValueError, match="cast"):
+        render.prepare(project.home, take, "board")
+
+
+def test_sample_scenery_is_separate_from_new_stories(project):
+    import film
+
+    take = {"asset": director.inspect_asset("film"), "shots": film.defaults(15)}
+    sample, old = render.prepare(project.home, take, "board")
+    take["treatment"] = {"cast": []}
+    fresh, new = render.prepare(project.home, take, "board")
+    assert sample["legacy_scenery"] and not fresh["legacy_scenery"]
+    assert set(old).isdisjoint(new)

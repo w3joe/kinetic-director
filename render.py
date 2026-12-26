@@ -102,6 +102,20 @@ def prepare(folder, take, quality):
             )
             for n, s in zip(job["lengths"], shots)
         ]
+        from film import PEOPLE, Actor
+
+        job["cast"] = [
+            Actor.model_validate(a).model_dump()
+            for a in take.get("treatment", {}).get("cast", [])
+        ]
+        for s in shots:
+            if s["subject"] in PEOPLE and len(job["cast"]) < (
+                1 if s["subject"] == "lead" else 2
+            ):
+                raise ValueError("Select a figure from the story cast")
+        # Older boards used implicit scenic extras. Never add characters
+        # or foreground props from the demo to a new treatment.
+        job["legacy_scenery"] = not take.get("treatment")
         job["imports"] = {}
         for subject in {
             s["subject"] for s in shots if s["subject"].lower().endswith(".glb")
@@ -114,7 +128,14 @@ def prepare(folder, take, quality):
         job["glb"] = str(ASSETS / asset["name"])
     version = digest(scene_script(take).read_text())
     if asset.get("film"):
-        version = digest([version, style, (ROOT / "film_looks.py").read_text()])
+        version = digest(
+            [
+                version,
+                style,
+                job["legacy_scenery"],
+                (ROOT / "film_looks.py").read_text(),
+            ]
+        )
     keys = []
     for i, (s, n) in enumerate(zip(shots, job["lengths"])):
         fingerprint = digest([i, s, width, samples, asset, version, job["engine"]])
@@ -122,6 +143,8 @@ def prepare(folder, take, quality):
             fingerprint = digest(
                 [fingerprint, take.get("imports", {}).get(s["subject"])]
             )
+        if asset.get("film") and s["subject"] in PEOPLE:
+            fingerprint = digest([fingerprint, job["cast"]])
         cache = HOME / "cache" / fingerprint
         cache.mkdir(parents=True, exist_ok=True)
         keys.append(fingerprint)

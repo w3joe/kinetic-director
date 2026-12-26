@@ -1441,3 +1441,75 @@ main:has(.storyBoard) aside {
     margin-top: 10px;
   }
 }
+
+.style-picker.withAuto {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.autoLook {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 44px;
+  color: #ffe3ae;
+  background:
+    radial-gradient(ellipse at 32% 28%, #675372, transparent 67%), linear-gradient(135deg, #1e354e, #533727);
+  border-radius: 5px;
+}
+.dialog .writeTools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+.writeTools button {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.writeTools small,
+.draftLabel {
+  color: #bdc6d4;
+  font-size: 12px;
+}
+.draftLabel {
+  display: block;
+  margin-top: 14px;
+}
+.draftLabel textarea {
+  display: block;
+  margin-top: 7px;
+  min-height: 154px;
+}
+.storyBoard .storyProse {
+  font-size: 14px;
+  color: #e0e6ef;
+  margin: 12px 0;
+  white-space: pre-wrap;
+}
+.storyBoard .treatment p {
+  margin: 10px 0;
+}
+.treatment strong {
+  display: block;
+  text-transform: capitalize;
+  color: #eef3fa;
+}
+.treatment a {
+  color: var(--accent);
+  font-size: 13px;
+}
+.storyBoard .tiles .missing {
+  display: block;
+  text-align: left;
+  color: #e8b77d;
+  white-space: normal;
+  line-height: 1.45;
+  padding: 0 12px 12px;
+}
+@media (max-width: 600px) {
+  .style-picker.withAuto {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .autoLook {
+    height: 33px;
+  }
+}

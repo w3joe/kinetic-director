@@ -9,20 +9,32 @@ from director import ASSETS, HOME
 from director import inspect_asset as describe
 
 Style = Literal["original", "natural", "noir", "neon", "paper"]
+PlanStyle = Literal["auto", "original", "natural", "noir", "neon", "paper"]
 
 mcp = FastMCP(
     "Kinetic",
-    instructions="""Default to Story mode. Use plan_storyboard with the user's idea and target seconds. For a new look on the current film, use restyle_storyboard after confirming all shots are unlocked. Kinetic plans chapters and shots using local Qwen4. Check job_status and validate_cut, then let the user review the storyboard. Only render or lock shots when requested. Use generate_shot with asset signal for the special radio observatory film or umbra for a lens commercial. Never substitute a different asset. Never claim a render is complete before job_status reports complete.""",
+    instructions="""Default to Story mode. When asked only for a story or treatment, use write_story. Keep the user's format, audience, cast and setting. Allow Kinetic to select the preview style unless one is requested. Flag stand-ins in validate_cut before rendering. Use plan_storyboard with the user's idea and target seconds. For a new look on the current film, use restyle_storyboard after confirming all shots are unlocked. Kinetic plans chapters and shots using local Qwen4. Check job_status and validate_cut, then let the user review the storyboard. Only render or lock shots when requested. Use generate_shot with asset signal for the special radio observatory film or umbra for a lens commercial. Never substitute a different asset. Never claim a render is complete before job_status reports complete.""",
 )
 
 
 @mcp.tool()
-def plan_storyboard(brief: str, seconds: int = 180, style: Style = "original") -> dict:
-    """Plan a story and render one still per shot. Use 6–300 seconds, 180 for three minutes. Returns a job ID. Wait for approval before rendering a movie."""
+def write_story(brief: str, seconds: int = 180, style: PlanStyle = "auto") -> dict:
+    """Write a new treatment, continuity notes and chapter outline without changing the active take or rendering."""
+    from film import develop
+
+    return develop(brief, seconds, style)
+
+
+@mcp.tool()
+def plan_storyboard(
+    brief: str, seconds: int = 180, style: PlanStyle = "auto", draft: str | None = None
+) -> dict:
+    """Plan a story and render one still per shot. Pass approved story prose in draft to preserve its exact text. Use 6–300 seconds, 180 for three minutes. Returns a job ID. Wait for approval before rendering a movie."""
     return studio.start(
         "create",
         note=brief,
         asset="film",
+        draft=draft,
         seconds=seconds,
         style=style,
         quality="board",
@@ -52,7 +64,7 @@ def generate_shot(
     asset: str = "film",
     quality: str = "board",
     seconds: int = 180,
-    style: Style = "original",
+    style: PlanStyle | None = None,
 ) -> dict:
     """Direct a film with local Qwen4. Default film supports 6-300 seconds. Set asset=signal for a cinematic observatory short, umbra for the lens. Include visual instructions for each shot. quality: board, preview, project or final. Returns job ID."""
     if asset == "umbra" and (

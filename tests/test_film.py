@@ -69,6 +69,15 @@ def fake_model(prompt, schema):
         assert n == props["chapters"]["maxItems"]
         answer = {
             "title": "EMPTY ORBIT",
+            "look": props["look"]["enum"][0],
+            "treatment": {
+                "story": "An empty ship follows the same signal until its own echo fades.",
+                "throughline": "Is anyone still listening?",
+                "visual": "Long shadows over an empty hull.",
+                "continuity": "Gold seam along the port side.",
+                "sound": "The echo grows quieter.",
+                "cast": [],
+            },
             "chapters": [
                 {
                     "chapter": f"Part {i + 1}",
@@ -214,6 +223,7 @@ def test_bad_model_text_keeps_valid_cameras_and_palettes(monkeypatch):
             result["title"] = ","
             for chapter in result["chapters"]:
                 chapter["chapter"] = ","
+            result["chapters"][0]["chapter"] = ", heading:"
             result["chapters"][0]["event"] = "A copper storm swallows the cliffs."
             result["chapters"][1]["event"] = "A lighthouse blinks over the harbour."
         else:
@@ -232,4 +242,128 @@ def test_bad_model_text_keeps_valid_cameras_and_palettes(monkeypatch):
     assert film._film_title("AAAAAAA", "No title please", "A storm arrives.") == ""
     assert (
         film._film_title("???", "Bright storm", "A storm arrives.") == "STORM ARRIVES"
+    )
+
+
+def test_story_precedes_stage_and_respects_director(monkeypatch):
+    import portable
+
+    prompts = []
+
+    def model(prompt, schema):
+        prompts.append(prompt)
+        result, metrics = fake_model(prompt, schema)
+        obj = json.loads(result)
+        if "treatment" in obj:
+            obj["look"] = "paper"
+            obj["treatment"]["cast"] = [
+                {
+                    "name": name,
+                    "height": height,
+                    "hair": "coil",
+                    "costume": "#324475",
+                    "skin": "#935e48",
+                    "hair_color": "#271832",
+                }
+                for name, height in (("Ava", 1.6), ("Sam", 1.74))
+            ]
+        else:
+            obj["shots"][0].update(
+                subject="pair", beat="Sam nods to Ava.", gesture="rest"
+            )
+        return json.dumps(obj), metrics
+
+    monkeypatch.setattr(director, "request", model)
+    note = "A story of two colleagues. Give me 2 shots."
+    draft = "Ava is afraid of her first recital. Sam nods and she begins."
+    story = portable.write_story(note, 12)
+    assert story["treatment"]["look"] == "paper"
+    assert "available sets" not in prompts[0] and "courier drone" not in prompts[0]
+    shots, metrics = film.design(note, seconds=12, style="paper", draft=draft)
+    assert metrics["treatment"]["story"] == draft
+    assert draft in prompts[-1] and "Sam" in prompts[-1] and "stand_in" in prompts[-1]
+    assert all(look in prompts[-1] for look in film.craft.LOOKS)
+    assert shots[0]["performer"] == "partner" and shots[0]["gesture"] == "nod"
+    assert shots[0]["stand_in"]
+
+
+def test_draft_validation_and_auto_look(monkeypatch):
+    calls = []
+
+    def model(prompt, schema):
+        result, metrics = fake_model(prompt, schema)
+        calls.append(schema)
+        obj = json.loads(result)
+        if "treatment" in obj:
+            # A model choosing its own look cannot override a specified one.
+            obj["look"] = "neon" if len(calls) == 1 else "natural"
+        return json.dumps(obj), metrics
+
+    monkeypatch.setattr(director, "request", model)
+    for draft in ["", "z" * 1101, 45]:
+        with pytest.raises(ValueError):
+            film.develop("A chase", draft=draft)
+    with pytest.raises(ValueError):
+        film.develop("A chase", style="wat")
+    plan = film.develop("A chase", style="natural")
+    assert plan["treatment"]["look"] == "natural" and len(calls) == 2
+    assert calls[0]["properties"]["look"]["enum"] == ["natural"]
+
+
+def test_blank_cast_and_prose_overflow(monkeypatch):
+    calls = []
+
+    def model(prompt, schema):
+        result, metrics = fake_model(prompt, schema)
+        calls.append(schema)
+        obj = json.loads(result)
+        if "treatment" in obj and len(calls) == 1:
+            obj["treatment"]["story"] = "An unfinished sentence " * 75
+        return json.dumps(obj), metrics
+
+    monkeypatch.setattr(director, "request", model)
+    _, stats = film.design("A moon over water. No people.", seconds=6)
+    assert len(calls) == 3 and stats["treatment"]["story"].endswith("fades.")
+    choices = calls[-1]["properties"]["shots"]["items"]["properties"]["subject"]["enum"]
+    assert not set(film.PEOPLE).intersection(choices)
+
+
+@pytest.mark.parametrize(
+    "field", ["placement", "gesture", "performer", "timing", "sound"]
+)
+def test_new_controls_are_bounded(field):
+    with pytest.raises(ValueError):
+        film.validate([dict(film.defaults(6)[0], **{field: "unrecognized"})])
+
+
+def test_ambience_and_silence_are_real_mix_decisions():
+    audio = io.BytesIO()
+    shots = film.defaults(15)
+    shots[0]["sound"] = "ambience"
+    shots[1]["sound"] = "silence"
+    film.score(audio, shots)
+    audio.seek(0)
+    with wave.open(audio) as stream:
+        assert any(stream.readframes(48000 * shots[0]["seconds"]))
+        assert not any(stream.readframes(48000 * shots[1]["seconds"]))
+
+
+def test_staging_preserves_explicit_gestures_and_negation():
+    for beat, expected in [
+        ("They extend an open palm.", "reach"),
+        ("They nod once.", "nod"),
+        ("They do not nod.", "rest"),
+        ("They look back.", "turn"),
+    ]:
+        assert (
+            film._staging({"subject": "lead", "beat": beat, "gesture": "rest"}, [])[
+                "gesture"
+            ]
+            == expected
+        )
+    assert (
+        film._staging(
+            {"subject": "lead", "beat": "They nod once.", "gesture": "turn"}, []
+        )["gesture"]
+        == "turn"
     )

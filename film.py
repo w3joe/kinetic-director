@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 import director
+import story_craft as craft
 
 BRIEF = (
     "THE LAST BEACON. The last light in a drowned city is no bigger than a seed. "
@@ -22,7 +23,8 @@ BRIEF = (
     "Follow the drone left to right, cutting between vast landscapes and intimate "
     "views of its amber pulse. End on a quiet wide shot with the title."
 )
-SUBJECTS = ("drone", "ship", "planet", "beacon", "tree", "cabin", "none")
+PEOPLE = ("lead", "partner", "pair")
+SUBJECTS = (*PEOPLE, "drone", "ship", "planet", "beacon", "tree", "cabin", "none")
 Hex = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 ChapterName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[^\r\n]+$")]
 Title = Annotated[str, Field(max_length=28, pattern=r"^[^\r\n]*$")]
@@ -40,6 +42,8 @@ class Shot(_Record):
         "city", "mountains", "forest", "coast", "desert", "space", "studio"
     ]
     subject: str
+    performer: Literal["lead", "partner", "both"] = "lead"
+    gesture: Literal["reach", "nod", "turn", "rest"] = "rest"
     action: Literal["idle", "travel", "arrive", "depart", "rise", "pulse"]
     time: Literal["dawn", "day", "dusk", "night"]
     move: Literal["dolly", "track", "orbit", "static", "crane"]
@@ -51,6 +55,28 @@ class Shot(_Record):
     key: Hex
     backdrop: Hex
     title: Title
+    placement: Literal["center", "left", "right"] = "center"
+    timing: Literal["even", "early", "late"] = "even"
+    sound: Literal["score", "ambience", "silence"] = "score"
+    stand_in: str = Field(default="", max_length=160, pattern=r"^[^\r\n]*$")
+
+
+class Actor(_Record):
+    name: ChapterName
+    height: float = Field(ge=0.7, le=2.3)
+    hair: Literal["short", "bob", "coil", "bun", "bare"]
+    costume: Hex
+    hair_color: Hex
+    skin: Hex
+
+
+class Treatment(_Record):
+    story: str = Field(min_length=12, max_length=1100)
+    throughline: str = Field(min_length=4, max_length=280)
+    continuity: str = Field(min_length=4, max_length=320)
+    visual: str = Field(min_length=4, max_length=320)
+    sound: str = Field(min_length=4, max_length=220)
+    cast: list[Actor] = Field(max_length=2)
 
 
 class Chapter(_Record):
@@ -73,7 +99,7 @@ def validate(shots):
         if Path(name).name != name or not name.endswith(".glb"):
             raise ValueError("Unknown subject. Choose a built-in or a local GLB.")
         director.inspect_asset(name)
-    return [s.model_dump() for s in checked]
+    return [s.model_dump(exclude_unset=True) for s in checked]
 
 
 def _count(seconds, note=""):
@@ -610,7 +636,8 @@ def _schema(model):
         key: {
             k: v
             for k, v in definition.items()
-            if k != "title" and (k != "pattern" or key in ("rim", "key", "backdrop"))
+            if k not in ("title", "default")
+            and (k != "pattern" or definition.get("pattern") == r"^#[0-9a-fA-F]{6}$")
         }
         for key, definition in spec["properties"].items()
     }
@@ -634,8 +661,9 @@ def _array(properties, count):
     }
 
 
-def _subjects(note, existing):
-    choices = list(SUBJECTS)
+def _subjects(note, existing, cast):
+    roles = PEOPLE if len(cast) >= 2 else PEOPLE[: len(cast)]
+    choices = [s for s in SUBJECTS if s not in PEOPLE or s in roles]
     custom = {s["subject"] for s in existing if s["subject"] not in SUBJECTS}
     if ".glb" in note.lower():
         for entry in director.ASSETS.iterdir():
@@ -669,8 +697,8 @@ def _subjects_prompt(choices):
         + ", ".join(choices)
         + ". Use ship for a sailboat on the coast or a spacecraft elsewhere. "
         "A beacon on the coast is a lighthouse. Use none for landscapes. "
-        "Represent an unavailable subject with an evocative visual metaphor from this library. "
-        "Use literal, visible story events instead of explaining themes or giving instructions. "
+        + craft.TOOLS
+        + craft.COVERAGE
     )
 
 
@@ -693,6 +721,8 @@ def _good(text, limit, min_words=1):
         plain
         not in {
             "title",
+            "heading",
+            "chapter heading",
             "chapter",
             "name",
             "beat",
@@ -814,15 +844,75 @@ def _shot_beat(row, seen, number):
     return beat
 
 
-def _plan(note, count, seconds, choices, stats):
+def _staging(shot, cast):
+    """Resolve clearly described motion when a model leaves a human at rest.
+
+    The director can always override these generated defaults in the inspector.
+    """
+    if shot["subject"] not in PEOPLE:
+        if "gesture" in shot:
+            shot["gesture"] = "rest"
+        return shot
+    if shot["subject"] == "pair" and not shot.get("performer"):
+        # Old records may lack a role. Use a unique name at the start of
+        # the beat if possible, and keep the default for ambiguous pairs.
+        first = set(_words(shot["beat"])[:2]) - {"a", "the", "an"}
+        owners = [
+            role
+            for role, actor in zip(PEOPLE, cast)
+            if first.intersection(_words(actor["name"]))
+        ]
+        if len(owners) == 1:
+            shot["performer"] = owners[0]
+    if not shot.get("stand_in"):
+        shot["stand_in"] = "Blocking figures show positions and gestures only."
+    if shot.get("gesture", "rest") == "rest":
+        text = shot["beat"].casefold()
+        if not re.search(r"\b(no|not|never|without|refuses|doesn.t)\b", text):
+            for gesture, pattern in (
+                ("nod", r"\bnod(?:s|ding|ded)?\b"),
+                (
+                    "reach",
+                    r"\b(reach(?:es|ing|ed)?|(?:extend|offer|raise|hold)\w* (?:\w+ ){0,3}(?:palm|arm|hand)s?)\b",
+                ),
+                (
+                    "turn",
+                    r"\b(turns? (?:toward|away|around|her head|his head|their head)|glances?|looks? (?:back|away))\b",
+                ),
+            ):
+                if re.search(pattern, text):
+                    shot["gesture"] = gesture
+                    break
+    return shot
+
+
+def _plan(note, count, seconds, style, stats, draft=None):
     n = (count + 3) // 4
     sizes = [count // n + int(i < count % n) for i in range(n)]
     properties = _schema(Chapter)
     # Let the model describe an event before naming it.
     properties = {"event": properties["event"], **properties}
     properties["chapter"]["minLength"] = 3
+    looks = list(craft.LOOKS) if style == "auto" else [style]
+    narrative = _schema(Treatment)
+    if draft:
+        narrative.pop("story")
+    for field in narrative.values():
+        # Token masking at a string limit can cut a sentence mid-word.
+        # Let the writer finish, then validate length and retry if necessary.
+        field.pop("maxLength", None)
+    narrative["cast"] = {
+        "type": "array",
+        "items": _object(_schema(Actor)),
+        "maxItems": 2,
+    }
     schema = _object(
-        {"title": _schema(Shot)["title"], "chapters": _array(properties, n)}
+        {
+            "title": _schema(Shot)["title"],
+            "treatment": _object(narrative),
+            "chapters": _array(properties, n),
+            "look": {"type": "string", "enum": looks},
+        }
     )
 
     def parse(result):
@@ -830,34 +920,85 @@ def _plan(note, count, seconds, choices, stats):
         if not isinstance(chapters, list) or len(chapters) != n:
             raise ValueError(f"Return exactly {n} chapters")
         chapters = _chapters(chapters, note)
-        return _film_title(result.get("title"), note, chapters[0]["event"]), chapters
+        if draft:
+            result["treatment"]["story"] = draft
+        treatment = Treatment.model_validate(result["treatment"]).model_dump()
+        if result["look"] not in looks:
+            raise ValueError("Use a permitted preview look")
+        title = _film_title(result.get("title"), note, chapters[0]["event"])
+        if not all(
+            _good(value, 1100)
+            for k, value in treatment.items()
+            if k != "cast" and not (draft and k == "story")
+        ):
+            raise ValueError(
+                "Write specific, single-paragraph directions in every field"
+            )
+        if len({tuple(_words(c["event"])) for c in chapters}) != n:
+            raise ValueError("Give every chapter a distinct event")
+        return dict(treatment, title=title, look=result["look"]), chapters
 
     outline = (
-        f"Create an original {seconds}-second short film in exactly {n} chapters for {count} shots. "
-        "Use the audience, genre and story requested in this brief. Do not make a product advertisement "
-        "unless the brief calls for one. Give the film a specific short title, or an empty string if requested. "
-        "Give each chapter a UNIQUE two to four word heading made of words. Describe the event in one concrete sentence, linking cause to effect "
-        "and finishing with a memorable payoff. Keep recurring subjects recognizable across scenes. "
-        "Choose distinct hex colors: rim is the accent, key the main light and backdrop the sky. Keep the sky dark for night scenes. "
-        + _subjects_prompt(choices)
+        f"Develop a {seconds}-second film in exactly {n} chapters for {count} shots. "
+        "Write a specific short title or an empty string if requested. "
+        "Each chapter needs a distinct short heading and one concrete event. "
+        + craft.STORY
+        + craft.LOOK_GUIDE
+        + f"Available preview looks: {looks}. "
         + "\nBrief: "
         + note
     )
-    title, chapters = _ask(outline, schema, parse, stats)
-    return title, chapters, sizes
+    if draft:
+        outline += (
+            "\nDirector-approved story. Keep its cast, events and ending. Plan coverage for this exact text.\n"
+            + draft
+        )
+    treatment, chapters = _ask(outline, schema, parse, stats)
+    return treatment, chapters, sizes
 
 
-def design(note, shots=None, index=None, seconds=180, progress=None):
+def develop(note, seconds=180, style="auto", draft=None):
+    """Write the story before considering any limits of the 3D library."""
+    if not isinstance(note, str) or not note.strip() or len(note) > 4000:
+        raise ValueError("Provide a brief of 1 to 4000 characters")
+    if draft is not None and (
+        not isinstance(draft, str) or not 12 <= len(draft.strip()) <= 1100
+    ):
+        raise ValueError("Use 12–1100 characters for the draft")
+    if style not in ("auto", *craft.LOOKS):
+        raise ValueError("Unknown preview look")
+    count = _count(seconds, note)
+    stats = {"model": director.MODEL, "seconds": 0, "tokens": 0, "calls": 0}
+    treatment, chapters, sizes = _plan(note, count, seconds, style, stats, draft)
+    return {
+        "treatment": treatment,
+        "chapters": chapters,
+        "sizes": sizes,
+        "stats": stats,
+    }
+
+
+def design(
+    note,
+    shots=None,
+    index=None,
+    seconds=180,
+    progress=None,
+    *,
+    style="auto",
+    treatment=None,
+    draft=None,
+):
     """Plan a new film, or revise one zero-based shot and preserve every other shot."""
     if not isinstance(note, str) or not note.strip() or len(note) > 4000:
         raise ValueError("Provide a brief of 1 to 4000 characters")
     _count(seconds)
     old = validate(shots) if shots is not None else []
-    choices = _subjects(note, old)
     stats = {"model": director.MODEL, "seconds": 0, "tokens": 0, "calls": 0}
     fields = _schema(Shot)
-    fields["subject"] = {"type": "string", "enum": choices}
     if index is not None:
+        choices = _subjects(note, old, (treatment or {}).get("cast", []))
+        fields["subject"] = {"type": "string", "enum": choices}
         if type(index) is not int or not 0 <= index < len(old):
             raise ValueError("Select an existing shot")
         duration = seconds - sum(s["seconds"] for i, s in enumerate(old) if i != index)
@@ -871,6 +1012,7 @@ def design(note, shots=None, index=None, seconds=180, progress=None):
             f"Revise shot {index + 1} of {len(old)} only, preserving every unrelated control, "
             f"chapter, and surrounding continuity. This shot lasts {duration} seconds. "
             + _subjects_prompt(choices)
+            + f"\nOriginal treatment: {json.dumps(treatment)}. Current preview look: {style}."
             + f"\nNeighbourhood for continuity: {json.dumps(context)}\n"
             + f"Replace this one record: {json.dumps(old[index])}\nDirector's change: {note}"
         )
@@ -892,7 +1034,13 @@ def design(note, shots=None, index=None, seconds=180, progress=None):
                 if j != index
             ):
                 result["beat"] = current["beat"]
-            shot = Shot.model_validate(result).model_dump()
+            shot = Shot.model_validate({**current, **result}).model_dump(
+                exclude_unset=True
+            )
+            if shot["subject"] not in choices:
+                raise ValueError("Select an available subject")
+            if shot["beat"] != current["beat"] and "gesture" not in note.casefold():
+                _staging(shot, (treatment or {}).get("cast", []))
             shot["seconds"] = duration
             if shot == old[index]:
                 raise ValueError("The revision must change the requested shot")
@@ -904,8 +1052,14 @@ def design(note, shots=None, index=None, seconds=180, progress=None):
 
     count = _count(seconds, note)
     if progress:
-        progress(phase="Qwen4 · planning the story arc")
-    title, chapters, sizes = _plan(note, count, seconds, choices, stats)
+        progress(phase="Qwen4 · writing the story and planning its look")
+    plan = develop(note, seconds, style, draft)
+    treatment, chapters, sizes = plan["treatment"], plan["chapters"], plan["sizes"]
+    stats = plan["stats"]
+    stats["treatment"] = treatment
+    title = treatment["title"]
+    choices = _subjects(note, old, treatment["cast"])
+    fields["subject"] = {"type": "string", "enum": choices}
     # Keeping the chapter palette outside the shot request reduces token cost and
     # makes the color script shared across close-ups and their establishing shots.
     for name in ("chapter", "title", "key", "rim", "backdrop"):
@@ -921,15 +1075,26 @@ def design(note, shots=None, index=None, seconds=180, progress=None):
         prompt = (
             f"Storyboard chapter {i + 1} of {len(chapters)} for the short film {title!r}. "
             f"Return exactly {size} shots of this chapter ONLY, each averaging {seconds / count:.1f}s. "
-            "Vary framing, lens, camera movement and pacing to follow the action. Each beat describes "
+            "Each beat describes "
             "one new image in 18 words or fewer. Match subject, location and time to the event. "
             "Use pulse to light a beacon, travel for movement across the frame, and idle for stillness. "
-            "Angle is degrees, power is lighting intensity. Avoid repeating a previous composition. "
+            "Angle is degrees, power is lighting intensity. "
             + _subjects_prompt(choices)
+            + f"\nTreatment: {json.dumps(treatment)}"
             + f"\nFull story for context: {json.dumps(arc)}"
             + f"\nThis chapter: {json.dumps(chapter)}"
             + f"\nPrior shot: {json.dumps(film[-1] if film else None)}"
             + f"\nOriginal brief: {note}"
+            + (
+                "\nThe supplied treatment story is approved and overrides earlier plot ideas."
+                if draft
+                else ""
+            )
+            + (
+                "\nCover the entire story including the setup and outcome in this batch."
+                if len(chapters) == 1
+                else ""
+            )
         )
 
         def parse_batch(result, expected=size, palette=chapter):
@@ -944,7 +1109,8 @@ def design(note, shots=None, index=None, seconds=180, progress=None):
                 shot = Shot.model_validate({**row, **fixed, "beat": beat, "title": ""})
                 if shot.subject not in choices:
                     raise ValueError("Select a subject from the available set")
-                designs.append(shot.model_dump())
+                design = shot.model_dump(exclude_unset=True)
+                designs.append(_staging(design, treatment["cast"]))
             return designs
 
         film.extend(_ask(prompt, schema, parse_batch, stats))
@@ -1044,6 +1210,12 @@ def score(path, shots):
             pcm = array("h")
             put = pcm.append
             delay = round(0.198 * _RATE)
+            mix = s.get("sound", "score")
+            crossfade = (idx and shots[idx - 1].get("sound", "score") != "score") or (
+                idx + 1 < len(shots) and shots[idx + 1].get("sound", "score") != "score"
+            )
+            if mix == "silence":
+                prev_l = prev_r = 0
             for i, cue in enumerate(cues):
                 x = i / _RATE
                 t = elapsed + x
@@ -1082,6 +1254,15 @@ def score(path, shots):
                     + motor * pan
                     + 0.7 * echo
                 )
+                if mix == "ambience":
+                    center, side = (
+                        fade * (air + motor),
+                        fade * (0.38 * air + motor * pan),
+                    )
+                elif mix == "silence":
+                    center = side = 0
+                elif crossfade:
+                    center *= min(1, x * 14, (duration - x) * 14)
                 gain = 30400 * min(1, t * 0.85, max(0, total - t - 1 / _RATE) * 0.64)
                 left = round(gain * tanh(center + side))
                 right = round(gain * tanh(center - side))

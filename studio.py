@@ -23,8 +23,9 @@ from director import (
     validated,
 )
 from render import read, run, write
+from story_craft import LOOKS as STYLES
+from story_craft import export_text
 
-STYLES = ("original", "natural", "noir", "neon", "paper")
 STATE = HOME / "state.json"
 
 
@@ -109,9 +110,19 @@ def start(
     origin="CLI",
     controls=None,
     seconds=180,
-    style="original",
+    style=None,
+    draft=None,
 ):
-    if style not in STYLES:
+    creating_story = asset == "film" and action == "create"
+    if draft is not None and (
+        not creating_story
+        or not isinstance(draft, str)
+        or not 12 <= len(draft.strip()) <= 1100
+    ):
+        raise ValueError("A new Story draft needs 12–1100 characters")
+    if style is None:
+        style = "auto" if creating_story else "original"
+    if style not in STYLES and not (style == "auto" and creating_story):
         raise ValueError("Unknown style. Choose " + ", ".join(STYLES))
     if (
         asset == "film"
@@ -183,6 +194,7 @@ def start(
             "since": time.time(),
             "origin": origin,
             "controls": controls,
+            "draft": draft,
         }
         write(jobfile(key), j)
         with (HOME / "jobs" / f"{key}.log").open("w") as log:
@@ -223,6 +235,7 @@ def worker(key):
             take.setdefault("style", "original")
         else:
             stats = None
+            treatment = parent.get("treatment") if shots else None
             if asset.get("film"):
                 import film
             elif asset.get("story"):
@@ -264,7 +277,14 @@ def worker(key):
                         j["shot"] - 1 if shots else None,
                         seconds=duration,
                         progress=progress,
+                        style=j["style"],
+                        treatment=treatment,
+                        draft=j.get("draft"),
                     )
+                    if not shots:
+                        treatment = stats.pop("treatment")
+                        progress(style=treatment["look"])
+
                 elif asset.get("story"):
                     designs, stats = story.design(
                         j["note"], shots, j["shot"] - 1 if shots else None
@@ -294,6 +314,7 @@ def worker(key):
                 "shots": designs,
                 "style": j["style"],
                 "stats": stats,
+                **({"treatment": treatment} if treatment else {}),
                 "note": j["note"],
                 "origin": j["origin"],
                 "base": j["base"],
@@ -313,6 +334,8 @@ def worker(key):
         progress(phase="Validating")
         folder = HOME / "outputs" / key
         write(folder / "take.json", take)
+        if take.get("treatment"):
+            (folder / "story.txt").write_text(export_text(take), encoding="utf-8")
         result = run(folder, take, j["quality"], progress)
         take["outputs"][j["quality"]] = dict(id=key, **result)
         with mutex():
@@ -351,6 +374,7 @@ def check():
         "frames": frame_counts(take),
         "locks": db["locks"],
         "shots": take["shots"],
+        "treatment": take.get("treatment"),
         "outputs": take["outputs"],
         "asset": take["asset"],
     }
@@ -362,6 +386,7 @@ if __name__ == "__main__":
         "action",
         choices=[
             "create",
+            "write",
             "sample",
             "revise",
             "restyle",
@@ -374,7 +399,8 @@ if __name__ == "__main__":
     )
     parser.add_argument("note", nargs="?", default="")
     parser.add_argument("--asset", default="film")
-    parser.add_argument("--style", choices=STYLES, default="original")
+    parser.add_argument("--style", choices=("auto", *STYLES))
+    parser.add_argument("--draft", help="Approved Story text for create")
     parser.add_argument("--seconds", type=int, default=180)
     parser.add_argument("--shot", type=int, default=3)
     parser.add_argument(
@@ -382,7 +408,17 @@ if __name__ == "__main__":
     )
     parser.add_argument("--wait", action="store_true")
     a = parser.parse_args()
-    if a.action == "worker":
+    if a.action == "write":
+        import film
+
+        print(
+            json.dumps(
+                film.develop(a.note, a.seconds, a.style or "auto"),
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    elif a.action == "worker":
         worker(a.note)
     elif a.action == "check":
         print(json.dumps(check(), indent=2))
@@ -402,7 +438,11 @@ if __name__ == "__main__":
                 if a.asset == "film":
                     import film
 
-                    note = film.BRIEF
+                    note = (
+                        film.BRIEF
+                        if a.action == "sample"
+                        else "Invent a fresh short story with an original setting and cast."
+                    )
                 else:
                     note = SIGNAL_BRIEF if a.asset == "signal" else BRIEF
             j = start(
@@ -414,6 +454,7 @@ if __name__ == "__main__":
                 base,
                 seconds=a.seconds,
                 style=a.style,
+                draft=a.draft,
             )
         print(json.dumps(j), flush=True)
         if a.wait:

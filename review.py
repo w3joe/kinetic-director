@@ -93,11 +93,17 @@ class Server(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             n = int(self.headers["Content-Length"])
-            if not 0 < n < 20000:
+            if not 0 < n < 32768:
                 raise ValueError("Invalid request size")
             args = json.loads(self.rfile.read(n))
             if self.path == "/api/locks":
                 result = studio.locks(args["numbers"])
+            elif self.path == "/api/write":
+                from film import develop
+
+                result = develop(
+                    args["note"], args["seconds"], args.get("style", "auto")
+                )
             elif self.path == "/api/start":
                 result = studio.start(**args, origin="Review")
             elif self.path == "/api/open":
@@ -137,7 +143,7 @@ class Server(BaseHTTPRequestHandler):
         if path == "/api/state":
             return self.reply(snapshot())
         if re.fullmatch(
-            r"/media/[a-f0-9]{12}/(First-Light\.(mp4|blend|wav)|board\.jpg|storyboard\.pdf|shot-(?:[1-9]|[1-3][0-9]|40)\.jpg|frames/[0-9]{4}\.png)",
+            r"/media/[a-f0-9]{12}/(First-Light\.(mp4|blend|wav)|board\.jpg|story\.txt|storyboard\.pdf|shot-(?:[1-9]|[1-3][0-9]|40)\.jpg|frames/[0-9]{4}\.png)",
             path,
         ):
             file = HOME / "outputs" / path[7:]

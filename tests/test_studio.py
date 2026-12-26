@@ -252,3 +252,46 @@ def test_mcp_style_propagation(active_take, method):
 
     job = getattr(portable, method)("Night train", style="noir")
     assert job["style"] == "noir" and job["origin"] == "MCP"
+
+
+def test_story_lifecycle_keeps_text_and_explicit_style(
+    active_take, monkeypatch, project
+):
+    import film
+
+    story = {
+        "title": "Tide",
+        "story": "A tide pool slowly drains.",
+        "visual": "Layered ink.",
+        "throughline": "Time passes.",
+        "sound": "The waves ebb.",
+        "continuity": "One shell remains.",
+        "cast": [],
+        "look": "paper",
+    }
+
+    def model(*args, **kwargs):
+        assert kwargs["style"] == "auto"
+        assert kwargs["draft"] == story["story"]
+        return film.defaults(12), {"treatment": story, "calls": 2}
+
+    monkeypatch.setattr(film, "design", model)
+    job = studio.start("create", note="Ebb", seconds=12, draft=story["story"])
+    studio.worker(job["id"])
+    assert studio.check()["treatment"] == story and studio.check()["style"] == "paper"
+    edit = studio.start(
+        "revise",
+        base=job["id"],
+        shot=1,
+        note="Delay the action and cut sound.",
+        controls={"timing": "late", "sound": "silence"},
+    )
+    studio.worker(edit["id"])
+    restyle = studio.start("restyle", base=edit["id"], style="natural")
+    studio.worker(restyle["id"])
+    assert studio.check()["treatment"] == story
+    assert studio.check()["shots"][0]["sound"] == "silence"
+    output = (project.home / "outputs" / restyle["id"] / "story.txt").read_text()
+    assert story["story"] in output and "NATURAL" in output
+    with pytest.raises(ValueError):
+        studio.start("restyle", base=restyle["id"], style="auto")

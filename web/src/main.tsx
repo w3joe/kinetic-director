@@ -53,6 +53,12 @@ type Shot = {
   action?: string
   time?: string
   framing?: string
+  timing?: string
+  placement?: string
+  sound?: string
+  performer?: string
+  gesture?: string
+  stand_in?: string
 }
 type Output = {
   id: string
@@ -70,9 +76,36 @@ const styles = {
   paper: 'Paper cut',
 }
 type FilmStyle = keyof typeof styles
-function StylePicker({ value, onChange }: { value: FilmStyle; onChange: (style: FilmStyle) => void }) {
+type PlanStyle = FilmStyle | 'auto'
+type Treatment = {
+  title: string
+  story: string
+  throughline: string
+  continuity: string
+  visual: string
+  sound: string
+  look: FilmStyle
+  cast: { name: string }[]
+}
+function StylePicker({
+  value,
+  onChange,
+  auto,
+}: {
+  value: PlanStyle
+  onChange: (style: FilmStyle) => void
+  auto?: () => void
+}) {
   return (
-    <div className="style-picker" role="group" aria-label="Visual style">
+    <div className={'style-picker' + (auto ? ' withAuto' : '')} role="group" aria-label="Visual style">
+      {auto && (
+        <button aria-pressed={value === 'auto'} onClick={auto} title="Match the preview look to the story">
+          <span className="autoLook">
+            <Sparkles size={18} />
+          </span>
+          Auto
+        </button>
+      )}
       {(Object.keys(styles) as FilmStyle[]).map((id) => (
         <button key={id} aria-pressed={id === value} onClick={() => onChange(id)}>
           <span className={'swatch ' + id} aria-hidden="true">
@@ -85,6 +118,7 @@ function StylePicker({ value, onChange }: { value: FilmStyle; onChange: (style: 
   )
 }
 type Take = {
+  treatment?: Treatment
   style?: FilmStyle
   id: string
   base: string | null
@@ -158,7 +192,9 @@ function App() {
     [brief, describe] = useState(''),
     [asset, pick] = useState('film'),
     [runtime, setRuntime] = useState('180'),
-    [style, setStyle] = useState<FilmStyle>('original'),
+    [style, setStyle] = useState<PlanStyle>('auto'),
+    [storyDraft, setStoryDraft] = useState<string | null>(null),
+    [writing, setWriting] = useState(false),
     [restyle, setRestyle] = useState<FilmStyle | null>(null),
     [boardMode, viewBoard] = useState(true),
     [confirmQuality, confirmRender] = useState(''),
@@ -194,6 +230,8 @@ function App() {
     last = all.at(-1),
     take = all.find((t) => t.id === choice) || last,
     out = output(take)
+  const cast = take?.treatment?.cast || []
+  const roles = cast.length > 1 ? ['lead', 'partner', 'pair'] : cast.length ? ['lead'] : []
   const currentStyle = take?.style || 'original'
   const film = take?.asset.name === 'film'
   const short = take?.asset.name === 'signal' || film
@@ -240,7 +278,7 @@ function App() {
   const referenceCuts = timeline(previous)
   const referenceFrame = mapFrame(frame, cuts, referenceCuts)
   const isSplit = !!(compare && other && other.quality !== 'project' && out?.quality !== 'project')
-  const busy = data?.job?.state === 'running' || saving,
+  const busy = data?.job?.state === 'running' || saving || writing,
     readonly = busy || take !== last
   const index = shotIndex(frame, cuts),
     s = take?.shots[index],
@@ -508,7 +546,7 @@ function App() {
     describe(
       prompts.current[name] ??
         (name === 'film'
-          ? data?.filmBrief || FILM_BRIEF
+          ? ''
           : name === 'signal'
             ? (data?.shortBrief ?? SHORT_BRIEF)
             : name === 'umbra'
@@ -516,13 +554,40 @@ function App() {
               : 'Start with a solar eclipse. Match the rim to the product, then orbit slowly around its silhouette and finish on a clean hero shot.'),
     )
   }
+  const draftRequest = useRef(0)
+  async function writeStory() {
+    const request = ++draftRequest.current
+    setWriting(true)
+    err('')
+    try {
+      const response = await fetch('/api/write', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          note: brief.trim() || 'Invent an original short story. Choose a fresh subject and setting.',
+          seconds,
+          style,
+        }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw Error(result.error)
+      if (request === draftRequest.current) setStoryDraft(result.treatment.story)
+    } catch (e) {
+      if (request === draftRequest.current) err(String(e))
+    } finally {
+      if (request === draftRequest.current) setWriting(false)
+    }
+  }
   const startNew = () => {
+    ++draftRequest.current
+    setWriting(false)
     play(false)
     prompts.current = {}
     pick('film')
     setRuntime('180')
-    setStyle('original')
-    describe(data?.filmBrief || FILM_BRIEF)
+    setStyle('auto')
+    describe('')
+    setStoryDraft(null)
     open(true)
     err('')
   }
@@ -737,7 +802,34 @@ function App() {
                     {shots.length === 1 ? 'shot' : 'shots'} · {clock(total / 24)}
                   </div>
                   <h1>{filmTitle(take)}</h1>
-                  <details open>
+                  {take.treatment && (
+                    <>
+                      <p className="storyProse">{take.treatment.story}</p>
+                      <details className="treatment">
+                        <summary>Story direction and continuity</summary>
+                        {(['throughline', 'continuity', 'visual', 'sound'] as const).map((key) => (
+                          <p key={key}>
+                            <strong>{key === 'visual' ? 'Art direction' : key}</strong>
+                            {take.treatment![key]}
+                          </p>
+                        ))}
+                        {cast.length > 0 && (
+                          <p>
+                            <strong>Blocking cast</strong>
+                            {cast.map((a) => a.name).join(' · ')}
+                          </p>
+                        )}
+                        <p>
+                          The board uses available sets and figures. Detailed acting and dialogue are written
+                          directions.
+                        </p>
+                        <a href={media(out, 'story.txt')} download>
+                          Download story and shot list
+                        </a>
+                      </details>
+                    </>
+                  )}
+                  <details open={!take.treatment}>
                     <summary>Creative brief</summary>
                     <p>{original?.note || take.note}</p>
                   </details>
@@ -782,6 +874,9 @@ function App() {
                               </small>
                             </strong>
                             <p>{scene.beat}</p>
+                            {scene.stand_in && (
+                              <small className="missing">Preview limitation · {scene.stand_in}</small>
+                            )}
                           </button>
                         )
                       })}
@@ -1019,23 +1114,55 @@ function App() {
                       )}
                     </label>
                   ))}
-                  {(['location', 'subject', 'action', 'time', 'framing'] as const).map((field) => {
+                  {(
+                    [
+                      'location',
+                      'subject',
+                      'action',
+                      'time',
+                      'framing',
+                      'placement',
+                      'timing',
+                      'sound',
+                      'performer',
+                      'gesture',
+                    ] as const
+                  ).map((field) => {
                     const options = {
                       location: locations,
-                      subject: [...subjects, ...(data?.assets.filter((a) => a.endsWith('.glb')) || [])],
+                      placement: ['center', 'left', 'right'],
+                      timing: ['even', 'early', 'late'],
+                      sound: ['score', 'ambience', 'silence'],
+                      performer: ['lead', 'partner', 'both'],
+                      gesture: ['rest', 'turn', 'reach', 'nod'],
+                      subject: [
+                        ...roles,
+                        ...subjects,
+                        ...(data?.assets.filter((a) => a.endsWith('.glb')) || []),
+                      ],
                       action: ['idle', 'travel', 'arrive', 'depart', 'rise', 'pulse'],
                       time: ['dawn', 'day', 'dusk', 'night'],
                       framing: ['wide', 'medium', 'close'],
                     }[field]
+                    if (field === 'performer' && manual.subject !== 'pair') return null
+                    if (field === 'gesture' && !roles.includes(manual.subject || '')) return null
                     return (
                       <label key={field}>
                         {field[0].toUpperCase() + field.slice(1)}
                         <select
-                          value={manual[field]}
+                          value={manual[field] ?? options[0]}
                           onChange={(e) => adjust({ ...draft, [field]: e.target.value })}
                         >
                           {options.map((value) => (
-                            <option key={value}>{value}</option>
+                            <option key={value} value={value}>
+                              {value === 'lead'
+                                ? cast[0]?.name
+                                : value === 'partner'
+                                  ? cast[1]?.name
+                                  : value === 'pair'
+                                    ? 'Both figures'
+                                    : value}
+                            </option>
                           ))}
                         </select>
                       </label>
@@ -1194,7 +1321,7 @@ function App() {
                   post('start', {
                     action: 'sample',
                     asset: 'film',
-                    style,
+                    style: style === 'auto' ? 'original' : style,
                     seconds: 180,
                     note: data.filmBrief || FILM_BRIEF,
                     quality: 'board',
@@ -1360,7 +1487,7 @@ function App() {
             {asset === 'film' && (
               <>
                 <div className="brief-label">Visual style</div>
-                <StylePicker value={style} onChange={setStyle} />
+                <StylePicker value={style} onChange={setStyle} auto={() => setStyle('auto')} />
               </>
             )}
             <div className="brief-label">
@@ -1369,13 +1496,56 @@ function App() {
             <textarea
               autoFocus
               maxLength={4000}
+              placeholder={
+                asset === 'film'
+                  ? 'Start with a person, a place or a feeling. Add any audience, genre or visual direction. Or let Kinetic invent a story.'
+                  : undefined
+              }
+              disabled={writing}
               value={brief}
               onChange={(e) => describe(e.target.value)}
               aria-label="Creative brief"
             />
             {asset === 'film' && (
+              <>
+                <div className="writeTools">
+                  <button disabled={busy || !validRuntime} onClick={writeStory}>
+                    <Sparkles size={15} />
+                    {writing
+                      ? 'Writing locally…'
+                      : storyDraft !== null
+                        ? 'Write another draft'
+                        : 'Write story'}
+                  </button>
+                  {storyDraft !== null ? (
+                    <button disabled={writing} onClick={() => setStoryDraft(null)}>
+                      Clear draft
+                    </button>
+                  ) : (
+                    <small>Optional. You can also plan directly from your brief.</small>
+                  )}
+                </div>
+                {storyDraft !== null && (
+                  <label className="draftLabel">
+                    Story to use · edit before planning
+                    <textarea
+                      aria-label="Story draft"
+                      maxLength={1100}
+                      disabled={writing}
+                      value={storyDraft}
+                      onChange={(e) => setStoryDraft(e.target.value)}
+                    />
+                  </label>
+                )}
+              </>
+            )}
+            {asset === 'film' && (
               <details className="library">
                 <summary>Available sets, subjects and custom GLBs</summary>
+                <p>
+                  The written story can use any cast and setting. Boards can stage up to two human figures
+                  with simple gestures. Dialogue and specific props may need further production.
+                </p>
                 <p>Sets · {locations.join(', ')}</p>
                 <p>Subjects · {subjects.slice(0, -1).join(', ')}, or an empty scene.</p>
                 <p>
@@ -1398,7 +1568,7 @@ function App() {
                       post('start', {
                         action: 'sample',
                         asset,
-                        style,
+                        style: style === 'auto' ? 'original' : style,
                         seconds: 180,
                         note: data?.filmBrief || FILM_BRIEF,
                         quality: 'board',
@@ -1409,11 +1579,17 @@ function App() {
                   </button>
                   <button
                     className="accent"
-                    disabled={busy || !validRuntime || !brief.trim() || !!data?.locks.length}
+                    disabled={
+                      busy ||
+                      !validRuntime ||
+                      (storyDraft !== null ? storyDraft.trim().length < 12 : !brief.trim()) ||
+                      !!data?.locks.length
+                    }
                     onClick={() =>
                       post('start', {
                         action: 'create',
-                        note: brief,
+                        note: brief.trim() || 'Follow the approved story.',
+                        draft: storyDraft?.trim() || undefined,
                         asset,
                         style,
                         seconds,

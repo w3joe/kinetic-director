@@ -4,6 +4,12 @@ Give Kinetic a premise and a running time. It plans a storyboard, renders a stil
 
 [The Last Beacon · 3 min](docs/media/The-Last-Beacon.mp4) · [Storyboard PDF](docs/media/Beacon-Storyboard.pdf) · [Last Signal · 30s](docs/media/Last-Signal-1080p.mp4) · [First Light · 12s](docs/media/First-Light-1080p.mp4) · [One-page brief](docs/Kinetic.pdf) · [Setup](docs/portable.md)
 
+## Start with a story
+
+**New film → Story → Write story** turns a seed into editable prose. Leave the brief empty to let Kinetic invent a premise. Use **Plan storyboard** directly when you already have a brief. New stories start in **Auto**, which selects a preview look for the idea. You can also choose one explicitly. The story editor is independent of the five built-in looks.
+
+Kinetic writes the story before considering the available 3D models. The storyboard includes the original treatment, continuity notes and intended sound and visuals. Inspect the limitations under each shot, change the staging, or download the story and current shot list. See [the research and directing guidelines](docs/story-craft.md).
+
 ## The Last Beacon
 
 ![A golden light crosses the drowned city, the mountains and forest to reach the coast at dawn](docs/media/Beacon.jpg)
@@ -21,23 +27,23 @@ This run started with a paragraph in Perplexity Portable Computer. Local PPLX 27
 Pick a look under **New film → Story → Visual style**. For a saved Story take, unlock its shots, click **Style** and choose **Restyle storyboard**. Kinetic renders a new board from the same shot data without calling the model again. The previous take remains available under **Compare**. Preview and master exports inherit the style.
 
 - **Original** keeps the faceted shapes and painted lighting.
-- **Natural light** uses Cycles shadows, reflective water, smoother surfaces, an animated practical light and AgX. The sky remains procedural. The built-in models are stylized, and eight-sample previews may show grain. Masters use 24 samples.
+- **Natural light** uses Cycles shadows, reflective water, smoother surfaces, an animated practical light, indirect bounce, selective depth of field, denoising and AgX. The sky remains procedural. The built-in models are stylized, and eight-sample previews may show grain. Masters use 24 samples.
 - **Noir** uses a contrasty monochrome palette and a grainy sky.
 - **Neon** uses saturated cyan and magenta, bright edges and a striped sun.
 - **Paper cut** uses a limited palette, a textured sky and layered shapes.
 
-The presets style the built-in sets and props. Imported GLBs retain their own materials. Product and Observatory have separate lighting rigs.
+The presets style the built-in sets, blocking figures and props. Imported GLBs retain their own materials. Product and Observatory have separate lighting rigs.
 
 ### Direct your own story
 
 ![The six-chapter storyboard in the review app with the shot inspector and approval controls](docs/media/story-editor.png)
 
-1. Choose **New film → Story**. Story is the default, set to 180 seconds. Choose 6–300 seconds and describe the opening, turning point and ending. For a particular shot count, include a numeral such as “12 shots” in the brief. Kinetic supports up to 40 shots, each 2–15 seconds long.
+1. Choose **New film → Story**. Story is the default, set to 180 seconds. Choose 6–300 seconds and add an idea, a script excerpt or an audience and mood. For a particular shot count, include a numeral such as “12 shots” in the brief. Kinetic supports up to 40 shots, each 2–15 seconds long.
 2. Choose **Plan storyboard**, or use the [local Portable prompt](docs/portable.md#direct-and-verify-a-take) for the full orchestrated workflow. Review the shot timings, camera choices and pictures by chapter. Export a PDF for feedback.
 3. Lock approved shots. Click any unlocked shot and give a direction, or adjust the controls in the inspector. Use the duration slider to change the running time. Natural-language Story revisions preserve the shot’s duration.
 4. Select **Approve & render**, then **Start render**. Switch to **Playback** to watch the cut with stereo sound. Use **Render master** for 1080p or export the editable Blender project.
 
-Story makes stylized 3D animations and previsualizations. Its seven sets are city, mountains, forest, coast, desert, space and studio. Subjects include a drone, sailboat or spacecraft, planet, beacon, tree, cabin and landscape-only shots. Name a trusted local GLB file in the brief to cast your own object. The renderer uses structured controls, so a written beat can describe details such as weather or stunts that the image only suggests. Check the stills before rendering. Character acting, dialogue and lip sync are outside this version.
+Story makes stylized 3D animations and previsualizations. Its seven sets are city, mountains, forest, coast, desert, space and studio. Subjects include a drone, sailboat or spacecraft, planet, beacon, tree, cabin and landscape-only shots. Name a trusted local GLB file in the brief to cast your own object. The renderer uses structured controls, so a written beat can describe details such as weather or stunts that the image only suggests. Check the stills before rendering. Story supports up to two human blocking figures, with individual proportions, costumes, placement, walking, reaching, nodding and turning. Photoreal humans, unrestricted sets, detailed acting, voice generation and lip sync are outside this automatic workflow.
 
 ## Last Signal
 
@@ -119,6 +125,8 @@ These counts refer to the lossless frames before video compression. To verify yo
 The CLI lets you exercise each stage independently of the Portable orchestrator. Run these commands in a second terminal, one at a time. The `create` and `revise` commands require the [local Qwen4 worker](docs/portable.md#start-the-qwen4-worker). The `sample` command uses a built-in preset.
 
 ```bash
+.venv/bin/python studio.py write "A gentle comedy about a clumsy dance teacher." --seconds 30
+.venv/bin/python studio.py create "A wordless encounter in a forest. Use 2 shots." --draft "A stranger waves. The gardener nods back and makes room on the path." --seconds 12 --style auto --wait
 .venv/bin/python studio.py sample --seconds 180 --style paper --wait
 .venv/bin/python studio.py restyle --style natural --wait
 .venv/bin/python studio.py create "TIDE LINE. A sailboat leaves the coast, crosses a storm and finds a lighthouse at night. Use 6 shots." --seconds 45 --wait
