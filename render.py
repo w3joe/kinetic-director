@@ -1,0 +1,215 @@
+"""Content-addressed frame cache and editable cut assembly."""
+
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from PIL import Image, ImageStat
+
+from director import ASSETS, HOME, LENGTHS, ROOT, digest, inspect_asset, validate
+from foley import score
+
+BLENDER = ROOT / "blender_scene.py"
+
+
+def binary():
+    local = Path.home() / ".local/share/kinetic-tools/blender"
+    return os.getenv("BLENDER") or shutil.which("blender") or str(local)
+
+
+def write(path, data):
+    path.parent.mkdir(exist_ok=True, parents=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    tmp.replace(path)
+
+
+def read(path, default=None):
+    return json.loads(path.read_text()) if path.exists() else default
+
+
+def prepare(folder, take, quality):
+    shots = validate(take["shots"])
+    asset = take["asset"]
+    if inspect_asset(asset["name"]) != asset:
+        raise ValueError("Asset changed. Start a fresh take.")
+    width, samples = {
+        "preview": (768, 6),
+        "final": (1920, 12),
+        "board": (768, 6),
+        "project": (768, 6),
+    }[quality]
+    job = {
+        "folder": str(folder),
+        "shots": shots,
+        "renders": [],
+        "engine": os.getenv("KINETIC_ENGINE", "CYCLES"),
+    }
+    if asset["name"] != "umbra":
+        job["glb"] = str(ASSETS / asset["name"])
+    version = digest(BLENDER.read_text())
+    keys = []
+    for i, (s, n) in enumerate(zip(shots, LENGTHS)):
+        fingerprint = digest([i, s, width, samples, asset, version, job["engine"]])
+        cache = HOME / "cache" / fingerprint
+        cache.mkdir(parents=True, exist_ok=True)
+        keys.append(fingerprint)
+        frames = {"board": [[72, 1, 48, 70][i]], "project": []}.get(
+            quality, list(range(1, n + 1))
+        )
+        job["renders"].append(
+            {
+                "index": i,
+                "width": width,
+                "samples": samples,
+                "directory": str(cache),
+                "frames": frames,
+            }
+        )
+    return job, keys
+
+
+def run(folder, take, quality, progress=lambda **d: None):
+    started = time.monotonic()
+    folder.mkdir(parents=True, exist_ok=True)
+    job, keys = prepare(folder, take, quality)
+    write(folder / "job.json", job)
+    score(
+        folder / "First-Light.wav", take["shots"][2]["hold"], take["asset"]["assembly"]
+    )
+    total = sum(len(t["frames"]) for t in job["renders"])
+    reused = sum(
+        (Path(t["directory"]) / f"{i:04}.png").exists()
+        for t in job["renders"]
+        for i in t["frames"]
+    )
+    progress(phase="Building Blender project", done=reused, total=total, reused=reused)
+    count = reused
+    with (folder / "blender.log").open("w") as log:
+        cmd = [
+            binary(),
+            "-b",
+            "--factory-startup",
+            "-t",
+            "8",
+            "--python-exit-code",
+            "1",
+            "-P",
+            str(BLENDER),
+            "--",
+            str(folder / "job.json"),
+        ]
+        with subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        ) as p:
+            for line in p.stdout:
+                log.write(line)
+                log.flush()
+                if line.startswith("FRAME "):
+                    count += 1
+                    progress(
+                        phase="Rendering shot " + line.split()[1],
+                        done=count,
+                        total=total,
+                    )
+        if p.returncode:
+            if (
+                "out of memory" in (folder / "blender.log").read_text().lower()
+                and os.getenv("KINETIC_DEVICE", "CUDA") != "CPU"
+            ):
+                progress(phase="GPU memory full · retrying on CPU")
+                subprocess.run(
+                    cmd,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    env={**os.environ, "KINETIC_DEVICE": "CPU"},
+                    check=True,
+                )
+                progress(done=total)
+            else:
+                raise RuntimeError(
+                    f"Blender exited {p.returncode}. See {folder / 'blender.log'}"
+                )
+    report = read(folder / "validation.json")
+    centers = [v[2:4] for v in report["projection"]]
+    if max(abs(a - b) for a, b in zip(centers[2], centers[3])) > 0.01:
+        raise ValueError("Mismatched camera centers")
+    if quality != "project":
+        board = Image.new("RGB", (1536, 864))
+        for i, frame in enumerate([72, 1, 48, 70]):
+            with Image.open(HOME / "cache" / keys[i] / f"{frame:04}.png") as im:
+                if ImageStat.Stat(im.convert("L")).stddev[0] < 1:
+                    raise ValueError(f"Blank frame in shot {i + 1}")
+                thumb = im.resize((768, 432), Image.Resampling.LANCZOS)
+                board.paste(thumb, (i % 2 * 768, i // 2 * 432))
+                thumb.save(folder / f"shot-{i + 1}.jpg", quality=94)
+        board.save(folder / "board.jpg", quality=95)
+    if quality in ("preview", "final"):
+        progress(phase="Encoding film")
+        frames = folder / "frames"
+        frames.mkdir(exist_ok=True)
+        n = 0
+        for key, length in zip(keys, LENGTHS):
+            for j in range(1, length + 1):
+                n += 1
+                dst = frames / f"{n:04}.png"
+                if not dst.exists():
+                    os.link(HOME / "cache" / key / f"{j:04}.png", dst)
+        encode(folder, take)
+    result = {
+        "backend": report["backend"],
+        "keys": keys,
+        "quality": quality,
+        "frames": total,
+        "reused": reused,
+        "seconds": round(time.monotonic() - started, 2),
+    }
+    write(folder / "result.json", result)
+    return result
+
+
+def encode(folder, take):
+    frames = folder / "frames"
+    if not (folder / "First-Light.wav").exists():
+        score(
+            folder / "First-Light.wav",
+            take["shots"][2]["hold"],
+            take["asset"]["assembly"],
+        )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-framerate",
+            "24",
+            "-start_number",
+            "1",
+            "-i",
+            str(frames / "%04d.png"),
+            "-i",
+            str(folder / "First-Light.wav"),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-t",
+            "12",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "6",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "16",
+            "-movflags",
+            "+faststart",
+            str(folder / "First-Light.mp4"),
+        ],
+        check=True,
+    )

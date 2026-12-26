@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+export PATH="$HOME/.local/bin:$PATH"
+if [ ! -x .venv/bin/python ] || [ ! -f web/dist/index.html ]; then
+  uv sync --frozen
+  npm --prefix web ci
+  npm --prefix web run build
+fi
+exec .venv/bin/python review.py

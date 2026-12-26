@@ -1,0 +1,159 @@
+# Set up Kinetic on a GB10
+
+Use a Linux ARM64 workstation with a working NVIDIA driver, a supported Perplexity account and space for both models, the Blender distribution and rendered frames. This guide targets the 128 GB GB10. Run the commands in Bash from the repository root. Keep model files and runtime dependencies outside the checkout.
+
+## Install the project
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), Python 3.11 or newer, [Node.js](https://nodejs.org/en/download) 22.12 or newer with npm, and FFmpeg with libx264. Verify that the shell can find the encoder and the GPU.
+
+```bash
+nvidia-smi
+ffmpeg -hide_banner -encoders | grep libx264
+uv sync --frozen
+npm --prefix web ci
+npm --prefix web run build
+```
+
+The desktop app may inherit a different environment from your terminal. Record the full path to FFmpeg with `command -v ffmpeg` for the MCP setup below.
+
+## Configure Blender 5.1
+
+If Blender 5.1 is already on your `PATH`, use `export BLENDER="$(command -v blender)"`. You can also set `BLENDER` to an absolute executable path. The launcher must forward arguments such as `-b`, `-P` and `--`.
+
+For ARM64 Ubuntu 24.04, the [community Blender 5.1.0 release](https://github.com/CoconutMacaroon/blender-arm64/releases/tag/v10-5.1) includes a prebuilt archive. Review the release and its [build source](https://github.com/CoconutMacaroon/blender-arm64) before installing. For an independent build, start with the [Blender build instructions](https://developer.blender.org/docs/handbook/building_blender/linux/). Use a build with Cycles and Open Image Denoise.
+
+The following example extracts the community archive into a fresh user-owned directory. It verifies the SHA-256 for this specific archive before extraction.
+
+```bash
+(
+  set -eu
+  mkdir -p "$HOME/.local/share"
+  mkdir "$HOME/.local/share/kinetic-blender-5.1"
+  cd "$HOME/.local/share/kinetic-blender-5.1"
+  curl -fL --retry 3 -o blender-v10.tar.xz \
+    https://github.com/CoconutMacaroon/blender-arm64/releases/download/v10-5.1/blender-v10.tar.xz
+  echo 'f8c41e767bfb8e42c0e3190ec5132c3bae413c568a17664388341c67d543ab1a  blender-v10.tar.xz' | sha256sum -c -
+  tar -xf blender-v10.tar.xz
+  cat cmake-make/launchBlender
+  LD_LIBRARY_PATH="$PWD/cmake-make/libExt" ldd cmake-make/bin/blender
+)
+```
+
+Resolve any missing libraries using the release's `launchBlender` dependency list and your Ubuntu package manager. The requirements include FFmpeg libraries, OpenEXR, OpenSubdiv, glog, FFTW, spnav, Blosc, yaml-cpp and pugixml. A standalone FFmpeg executable supplies the encoder but may leave Blender's shared library dependencies unresolved.
+
+Create a wrapper so Blender can use the archive's bundled libraries when called by Kinetic. The wrapper forwards all arguments.
+
+```bash
+export BLENDER="$HOME/.local/share/kinetic-blender-5.1/blender"
+cat > "$BLENDER" <<'SH'
+#!/bin/bash
+set -eu
+root="$(dirname "$(realpath "$0")")/cmake-make"
+export LD_LIBRARY_PATH="$root/libExt${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$root/bin/blender" "$@"
+SH
+chmod +x "$BLENDER"
+"$BLENDER" --version
+```
+
+Test the entire render path on a four-frame board. This command creates a sample take and works without model weights.
+
+```bash
+.venv/bin/python studio.py sample --quality board --wait
+.venv/bin/python studio.py check
+```
+
+Look for a completed job and inspect its contact sheet. Check the backend in `result.json`. The default is CUDA. If needed, try `KINETIC_DEVICE=CPU` or `KINETIC_DEVICE=OPTIX` with a fresh `KINETIC_HOME` for an independent render. A CPU fallback can take substantially longer.
+
+## Start the Qwen4 worker
+
+Kinetic uses an OpenAI-compatible chat endpoint with JSON Schema output on the workstation. Install a CUDA-enabled [llama.cpp server](https://github.com/ggml-org/llama.cpp/tree/master/tools/server) with Qwen4 support. To build it from source with Git, CMake, a C++ compiler and the CUDA toolkit installed, run the following in a separate terminal.
+
+```bash
+git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "$HOME/kinetic-llama.cpp"
+cd "$HOME/kinetic-llama.cpp"
+cmake -S . -B build -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --target llama-server -j 4
+export PATH="$PWD/build/bin:$PATH"
+```
+
+Use a local GGUF of [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B). Adapt the filename to your download. For a split model, keep all shards together and pass the first file.
+
+```bash
+llama-server -m "$HOME/models/Qwen4-35B-A3B-Q6_K.gguf" \
+  --alias qwen4-35b-a3b --host 127.0.0.1 --port 8094 \
+  --ctx-size 8192 --parallel 1 --n-gpu-layers 99
+```
+
+Alternatively, replace the `-m` argument and its file path with `-hf unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M` for a smaller [community quantization](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF). That option downloads model files on first use. Leave the server running. In the project terminal, verify that the model ID contains `qwen4`.
+
+```bash
+curl -fsS http://127.0.0.1:8094/health
+curl -fsS http://127.0.0.1:8094/v1/models
+.venv/bin/python review.py
+```
+
+The [review app](http://127.0.0.1:7480) runs independently of Portable. Leave it open during the session. The local server has no application login, so keep it bound to loopback.
+
+## Connect Portable Computer
+
+Install Perplexity using the [official Linux setup guide](https://www.perplexity.ai/help-center/en/articles/20260915-what-is-portable-computer). Sign in on the workstation. In **Settings → Local Inference**, download the PPLX 27B option. Choose **Local → PPLX 27B** in the model picker. An Enterprise administrator may need to enable local inference.
+
+Portable runs one built-in local model at a time. The local PPLX 27B orchestrator calls Kinetic over stdio. Kinetic contacts Qwen4 through the separate loopback server. Leave memory headroom for both processes, Blender and the desktop. No inference API key is required for this setup.
+
+Open **Settings → MCP servers → Add server → Local (stdio)**. Name the server **Kinetic**. The simplest launch option uses the [included wrapper](../kinetic-mcp). Run the commands below from the checkout, paste the printed absolute path into **Command**, and leave **Arguments** empty.
+
+```bash
+chmod +x kinetic-mcp
+printf '%s\n' "$PWD/kinetic-mcp"
+```
+
+To launch directly with Python instead, print the paths below. Use the first path as **Command**, the second as one **Argument** and the third as **Working directory**. Keep the virtual environment path exactly as printed, including the `.venv` directory.
+
+```bash
+printf 'Command     %s\nArgument    %s\nDirectory   %s\n' \
+  "$PWD/.venv/bin/python" "$PWD/portable.py" "$PWD"
+printf 'FFmpeg      %s\nBlender     %s\n' \
+  "$(command -v ffmpeg)" "${BLENDER:-$(command -v blender)}"
+```
+
+For either launch option, set `BLENDER` to the executable or wrapper from the Blender step. If the desktop app cannot find FFmpeg, supply an explicit `PATH` environment value containing its directory and the normal system paths. Use expanded paths in the form. Select **Test**, then **Add**. Portable launches the MCP process itself.
+
+Only add local MCP servers you trust. [Perplexity's local server instructions](https://www.perplexity.ai/help-center/en/articles/20260915-what-is-portable-computer) explain that these processes run with your user permissions. Keep the model selector on Local for the session.
+
+## Direct and verify a take
+
+Send these prompts in order. Wait for each job to complete before the next one. The model may use different creative values between runs.
+
+**1. Establish the look**
+
+> Use Kinetic's inspect_asset for umbra. Direct a 12-second film. Start with an eclipse, match it to the rim of the UMBRA lens, orbit the separated glass with a 24-frame hold, then finish on a focus pull and the title UMBRA 50. Choose an amber rim and graphite finish. Call generate_shot with quality board. Check job_status until complete and validate_cut. Return the take ID and output folder.
+
+**2. Render the baseline**
+
+> Use render_preview on the current take. Check job_status. Once complete, tell me the take ID, the hold length in shot 3 and the four cache keys from validate_cut.
+
+**3. Revise only the assembly**
+
+> Use lock_shots with [1, 2, 4]. Call revise_shot on shot 3 of the current take. Increase its hold from 24 to 36 frames and make its rim light ice blue. Preserve every other control. Request preview quality. Check job_status and validate_cut, then report which shots changed and how many frames were reused.
+
+A successful controlled revision reports `changed: [3]`. Check the unchanged cache keys for shots 1, 2 and 4. Move the playhead to the middle of the assembly and compare both takes. The lock protects whole shots. Review the individual values in shot 3 too.
+
+**4. Deliver**
+
+> Export the latest take with export_cut at final quality. Once job_status reports complete, give me the folder containing the Blender project, PNG sequence and movie.
+
+The MCP server returns the job ID immediately. Use that ID for `job_status`. For the next creative operation, pass the take ID returned by `validate_cut`. Only the latest successful take accepts revisions. Use `lock_shots` with an empty list to release approvals before creating a new cut.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Portable can't see Kinetic | Confirm Local mode, test the stdio connection and check the absolute Python and script paths. |
+| Model unavailable or output rejected | Confirm the loopback port, model alias, JSON Schema support and available unified memory. If needed, reduce model size or context length while leaving room for the prompt and response. |
+| Preview generation fails | Inspect `studio/jobs/<job-id>.log` and `studio/outputs/<job-id>/blender.log`. Test the Blender wrapper from the same environment and check that FFmpeg has libx264. |
+| Review and Portable show different takes | Keep `KINETIC_HOME` identical for both processes. It defaults to `studio/` in the checkout. Use a filesystem that supports hard links for movie exports. |
+| No changes after a request | Check for a failed job, a locked shot or a stale take ID. Failed jobs leave the last successful take available. |
+| Desktop cannot open a generated project | Download the Blender file in the review app and open it manually if the service lacks access to the graphical desktop. |
+
+Set `KINETIC_PORT` and `KINETIC_MODEL` consistently in the CLI, review server and MCP configuration if you change the Qwen4 port or alias. `KINETIC_REVIEW_PORT` controls the review server alone.
