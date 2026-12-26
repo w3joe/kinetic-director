@@ -55,7 +55,7 @@ We tested the supplied previews on a Dell Pro Precision GB10. The local Qwen4 wo
 | Assembly | 121–216 | 96 changed |
 | Hero | 217–288 | 72 identical |
 
-These counts refer to the lossless frames before video compression. View the proof in the two films above. The review player starts muted. Enable sound to hear the synthesized score and lens clicks.
+These counts refer to the lossless frames before video compression. To verify your own pair of previews, run `.venv/bin/python scripts/verify_revision.py studio/outputs/ORIGINAL_JOB_ID studio/outputs/REVISION_JOB_ID --shot 3` with your two output directories. View the proof in the two films above. The review player starts muted. Enable sound to hear the synthesized score and lens clicks.
 
 ## CLI for development
 
