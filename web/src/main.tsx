@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client'
 import {
   Aperture,
   Clapperboard,
+  LayoutGrid,
+  Clock3,
+  Video,
+  ArrowRight,
   RadioTower,
   ArrowUp,
   Box,
@@ -43,8 +47,21 @@ type Shot = {
   finish: string
   seconds?: number
   beat?: string
+  chapter?: string
+  location?: string
+  subject?: string
+  action?: string
+  time?: string
+  framing?: string
 }
-type Output = { id: string; quality: string; seconds: number; reused: number; backend: string }
+type Output = {
+  id: string
+  quality: string
+  seconds: number
+  reused: number
+  backend: string
+  storyboardPdf?: boolean
+}
 type Take = {
   id: string
   base: string | null
@@ -61,24 +78,36 @@ type State = {
   assets: string[]
   defaultBrief: string
   shortBrief?: string
+  filmBrief?: string
   metrics: { device: string; gpu: number; available: number; total: number }
   job: { id: string; state: string; error: string; phase: string; done: number; total: number } | null
+}
+const FILM_BRIEF =
+  'THE LAST BEACON. The last light in a drowned city is no bigger than a seed. A courier drone carries it across the mountains and through a forest to the coast. A sailboat is drifting toward the rocks. The drone gives up its light to wake the lighthouse. As the boat turns, the first light of dawn answers the beam. Follow the drone left to right, cutting between vast landscapes and intimate views of its amber pulse. End on a quiet wide shot with the title.'
+const locations = ['city', 'mountains', 'forest', 'coast', 'desert', 'space', 'studio']
+const subjects = ['drone', 'ship', 'planet', 'beacon', 'tree', 'cabin', 'none']
+function filmTitle(t: Take) {
+  return [...t.shots].reverse().find((s) => s.title?.trim())?.title || t.shots[0]?.chapter || 'Untitled film'
+}
+function clock(seconds: number) {
+  return fmt(Math.floor(seconds / 60)) + ':' + fmt(Math.floor(seconds % 60))
 }
 const SHORT_BRIEF =
   'Last Signal. At midnight, a silent observatory waits under an indigo sky. A warm pulse flickers across the console. The dish turns toward the source. The stars answer. Use slow camera moves and hold the final image. Total duration 30 seconds.'
 const SHORT_BEATS = ['Observatory', 'Transmission', 'Alignment', 'Response']
 function timeline(t?: Take) {
-  if (t?.asset.name !== 'signal') return [0, 72, 120, 216, 288]
+  if (!t || !['signal', 'film'].includes(t.asset.name)) return [0, 72, 120, 216, 288]
   const boundaries = [0]
   for (const shot of t.shots) boundaries.push(boundaries.at(-1)! + (shot.seconds ?? 5) * 24)
   return boundaries
 }
 function shotIndex(at: number, cuts: number[]) {
   const i = cuts.findIndex((end) => end > at)
-  return i < 0 ? 3 : Math.max(0, i - 1)
+  return i < 0 ? cuts.length - 2 : Math.max(0, i - 1)
 }
 // Align comparison by progress within each scene, even when its duration changed.
 function mapFrame(at: number, from: number[], to: number[]) {
+  if (from.length !== to.length) return 0
   const i = shotIndex(at, from)
   const fraction = (at - from[i]) / (from[i + 1] - from[i] - 1)
   return to[i] + Math.round(fraction * (to[i + 1] - to[i] - 1))
@@ -104,7 +133,10 @@ function App() {
     [notes, setNotes] = useState<Record<number, string>>({}),
     [modal, open] = useState(false),
     [brief, describe] = useState(''),
-    [asset, pick] = useState('umbra'),
+    [asset, pick] = useState('film'),
+    [runtime, setRuntime] = useState('180'),
+    [boardMode, viewBoard] = useState(true),
+    [confirmQuality, confirmRender] = useState(''),
     [saving, save] = useState(false),
     [menu, showMenu] = useState(false)
   const [refId, refChoice] = useState(''),
@@ -114,6 +146,11 @@ function App() {
     reference = useRef<HTMLVideoElement>(null),
     menuRoot = useRef<HTMLDivElement>(null)
   const [framesOnly, setFramesOnly] = useState(false)
+  const timelineRef = useRef<HTMLDivElement>(null)
+  const inspector = useRef<HTMLElement>(null)
+  const firstVisit = useRef(true)
+  const seconds = Number(runtime),
+    validRuntime = Number.isInteger(seconds) && seconds >= 6 && seconds <= 300
   async function refresh() {
     try {
       const r = await fetch('/api/state')
@@ -132,18 +169,42 @@ function App() {
     last = all.at(-1),
     take = all.find((t) => t.id === choice) || last,
     out = output(take)
-  const short = take?.asset.name === 'signal'
-  const shots = short
-    ? (take.asset.parts ?? SHORT_BEATS)
-    : ['First light', 'Match cut', take?.asset.assembly ? 'Assembly' : 'Orbit', 'Hero']
+  const film = take?.asset.name === 'film'
+  const short = take?.asset.name === 'signal' || film
+  const shots = film
+    ? take.shots.map((s, i) =>
+        s.location ? s.location[0].toUpperCase() + s.location.slice(1) : 'Shot ' + fmt(i + 1),
+      )
+    : short
+      ? (take.asset.parts ?? SHORT_BEATS)
+      : ['First light', 'Match cut', take?.asset.assembly ? 'Assembly' : 'Orbit', 'Hero']
+  const showBoard = film && boardMode && !compare && out?.quality !== 'project'
+  const chapters: { name: string; first: number }[] = []
+  if (film)
+    take.shots.forEach((s, i) => {
+      const name = s.chapter || 'Story'
+      if (name !== chapters.at(-1)?.name) chapters.push({ name, first: i })
+    })
+  const history = new Map(all.map((t) => [t.id, t]))
+  let original = take
+  for (let n = 0; n < all.length && original?.base && history.has(original.base); n++)
+    original = history.get(original.base)
   const cuts = timeline(take)
-  const total = cuts[4],
+  const total = cuts.at(-1)!,
     endFrame = total - 1
   const frame = Math.min(position, endFrame)
   const still = short ? shots.map((_, i) => Math.round((cuts[i] + cuts[i + 1] - 1) / 2)) : [71, 72, 167, 285]
-  const filename = short ? 'Last-Signal' : 'First-Light'
+  const filename = film
+    ? filmTitle(take).replace(/[^a-zA-Z0-9_-]+/g, '-')
+    : short
+      ? 'Last-Signal'
+      : 'First-Light'
   const candidates = all.filter(
-    (t) => t !== take && t.asset.name === take?.asset.name && output(t)?.quality !== 'project',
+    (t) =>
+      t !== take &&
+      t.shots.length === take?.shots.length &&
+      t.asset.name === take?.asset.name &&
+      output(t)?.quality !== 'project',
   )
   const previous =
       candidates.find((t) => t.id === refId) ||
@@ -168,12 +229,40 @@ function App() {
     setNotes((d) => ({ ...d, [index]: next }))
   }
   const changes = Object.fromEntries(Object.entries(draft).filter(([k, v]) => s?.[k as keyof Shot] !== v))
-  const canPlay = movie(out) && (!isSplit || movie(other))
+  const pendingShots =
+    take?.shots.flatMap((shot, i) =>
+      notes[i]?.trim() ||
+      Object.entries(drafts[i] || {}).some(([key, value]) => shot[key as keyof Shot] !== value)
+        ? [fmt(i + 1)]
+        : [],
+    ) || []
+  const canPlay = !showBoard && movie(out) && (!isSplit || movie(other))
   const manual = { ...s, ...draft } as Shot
   const invalidTitle =
-    !!draft.title && !(short ? /^[A-Za-z0-9 .+/'!?-]*$/ : /^[A-Za-z0-9 .+/-]*$/).test(draft.title)
+    !film && !!draft.title && !(short ? /^[A-Za-z0-9 .+/'!?-]*$/ : /^[A-Za-z0-9 .+/-]*$/).test(draft.title)
   const initializing = !data && !error
   const thumb = (o: Output, i: number) => media(o, 'shot-' + (i + 1) + '.jpg')
+  function showScene(i: number) {
+    scrub(still[i])
+    viewBoard(false)
+    window.scrollTo({ top: 0 })
+    inspector.current?.scrollTo({ top: 0 })
+  }
+  useEffect(() => {
+    if (!data || !firstVisit.current) return
+    firstVisit.current = false
+    if (!data.takes.some((t) => t.asset.name === 'film') && !busy) startNew()
+  }, [data])
+  useEffect(() => {
+    const strip = timelineRef.current
+    if (!strip || !film || showBoard) return
+    const target = strip.querySelector<HTMLElement>('.clips button[aria-pressed="true"]')
+    if (!target) return
+    const rect = target.getBoundingClientRect(),
+      box = strip.getBoundingClientRect()
+    if (rect.left < box.left || rect.right > box.right)
+      strip.scrollLeft += rect.left - box.left + (rect.width - box.width) / 2
+  }, [index, showBoard, film, take?.id])
   const priorTake = useRef<Take | undefined>(undefined)
   function scrub(n: number) {
     if (!canPlay) n = still[shotIndex(n, cuts)]
@@ -183,14 +272,20 @@ function App() {
   useEffect(() => {
     const old = priorTake.current
     if (take) {
-      if (old && old.asset.name === take.asset.name)
-        seek((f) => mapFrame(Math.min(f, timeline(old)[4] - 1), timeline(old), cuts))
-      else seek(still[2])
+      if (old && old.asset.name === take.asset.name && old.shots.length === take.shots.length)
+        seek((f) => mapFrame(Math.min(f, timeline(old).at(-1)! - 1), timeline(old), cuts))
+      else seek(film ? still[0] : still[2])
+      split(false)
+      confirmRender('')
+      if (!take.base || take.asset.name !== old?.asset.name) viewBoard(film && !movie(out))
       priorTake.current = take
     }
     setDrafts({})
     setNotes({})
   }, [take?.id])
+  useEffect(() => {
+    if (movie(out)) viewBoard(false)
+  }, [out?.id])
   useEffect(() => {
     const close = (e: PointerEvent) => {
       if (!menuRoot.current?.contains(e.target as Node)) showMenu(false)
@@ -229,7 +324,10 @@ function App() {
           const now = Math.min(endFrame, Math.floor(v.currentTime * 24))
           if (r) {
             const shot = shotIndex(now, cuts)
-            const speed = (referenceCuts[shot + 1] - referenceCuts[shot]) / (cuts[shot + 1] - cuts[shot])
+            const speed = Math.max(
+              0.25,
+              Math.min(4, (referenceCuts[shot + 1] - referenceCuts[shot]) / (cuts[shot + 1] - cuts[shot])),
+            )
             if (r.playbackRate !== speed) r.playbackRate = speed
             const target = mapFrame(now, cuts, referenceCuts) / 24
             if (!r.seeking && Math.abs(target - r.currentTime) > 1 / 24) r.currentTime = target
@@ -259,10 +357,17 @@ function App() {
     function key(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         showMenu(false)
+        confirmRender('')
         open(false)
         return
       }
-      if (!canPlay || modal || (e.target as HTMLElement).closest('input,textarea,select,button')) return
+      if (
+        !canPlay ||
+        modal ||
+        confirmQuality ||
+        (e.target as HTMLElement).closest('input,textarea,select,button')
+      )
+        return
       if (e.code === 'Space') {
         e.preventDefault()
         toggle()
@@ -292,7 +397,9 @@ function App() {
       if (!res.ok) throw Error(obj.error)
       showMenu(false)
       if (path === 'start') {
+        window.scrollTo({ top: 0 })
         open(false)
+        confirmRender('')
         choose('')
         showMenu(false)
         write('')
@@ -307,6 +414,13 @@ function App() {
     }
   }
   function render(quality: string) {
+    if (film) {
+      play(false)
+      showMenu(false)
+      confirmRender(quality)
+      err('')
+      return
+    }
     post('start', { action: 'render', base: take?.id, quality })
   }
   function revise(controls?: Partial<Shot>) {
@@ -316,7 +430,7 @@ function App() {
       shot: index + 1,
       note: controls ? 'Inspector adjustment' : note,
       controls,
-      quality: 'preview',
+      quality: film ? 'board' : 'preview',
     })
   }
   function viewer(o: Output, t: Take) {
@@ -362,18 +476,21 @@ function App() {
     pick(name)
     describe(
       prompts.current[name] ??
-        (name === 'signal'
-          ? (data?.shortBrief ?? SHORT_BRIEF)
-          : name === 'umbra'
-            ? data?.defaultBrief || ''
-            : 'Start with a solar eclipse. Match the rim to the product, then orbit slowly around its silhouette and finish on a clean hero shot.'),
+        (name === 'film'
+          ? data?.filmBrief || FILM_BRIEF
+          : name === 'signal'
+            ? (data?.shortBrief ?? SHORT_BRIEF)
+            : name === 'umbra'
+              ? data?.defaultBrief || ''
+              : 'Start with a solar eclipse. Match the rim to the product, then orbit slowly around its silhouette and finish on a clean hero shot.'),
     )
   }
   const startNew = () => {
     play(false)
     prompts.current = {}
-    pick(short ? 'signal' : 'umbra')
-    describe(short ? (data?.shortBrief ?? SHORT_BRIEF) : data?.defaultBrief || '')
+    pick('film')
+    setRuntime('180')
+    describe(data?.filmBrief || FILM_BRIEF)
     open(true)
     err('')
   }
@@ -388,11 +505,13 @@ function App() {
         </div>
         <span className="rule" />
         <span className="projectName">
-          {short
-            ? 'Last Signal'
-            : take?.asset.name === 'umbra'
-              ? 'First Light'
-              : take?.asset.name || 'Screening room'}
+          {film
+            ? filmTitle(take)
+            : short
+              ? 'Last Signal'
+              : take?.asset.name === 'umbra'
+                ? 'First Light'
+                : take?.asset.name || 'Screening room'}
         </span>
         <div className="spacer" />
         <button className="quiet" onClick={startNew} disabled={busy || !data}>
@@ -430,6 +549,11 @@ function App() {
                     download={filename + '-' + (frame + 1) + '.png'}
                   >
                     Current frame · PNG
+                  </a>
+                )}
+                {film && out.storyboardPdf && (
+                  <a href={media(out, 'storyboard.pdf')} download={filename + '-storyboard.pdf'}>
+                    Storyboard · PDF
                   </a>
                 )}
                 <button disabled={readonly} onClick={() => render('final')}>
@@ -478,7 +602,11 @@ function App() {
                 {all.map((t, i) => (
                   <option key={t.id} value={t.id}>
                     Take {fmt(i + 1)}
-                    {t.asset.name === 'signal' ? ' · Short' : ''}
+                    {t.asset.name === 'film'
+                      ? ' · ' + filmTitle(t)
+                      : t.asset.name === 'signal'
+                        ? ' · Observatory'
+                        : ''}
                   </option>
                 ))}
               </select>
@@ -511,97 +639,218 @@ function App() {
                 aria-pressed={isSplit}
                 onClick={() => {
                   play(false)
+                  viewBoard(false)
                   split(!compare)
                 }}
               >
                 <Columns2 /> Compare
               </button>
             </div>
-            <div className={'monitor ' + (isSplit ? 'dual' : '')}>
-              {isSplit && previous && other && viewer(other, previous)}
-              {viewer(out, take)}
-            </div>
-            <div className="transport">
-              <div className="time">
-                <strong>
-                  {fmt(Math.floor(frame / 24))}:{fmt(frame % 24)}
-                </strong>{' '}
-                / {fmt(total / 24)}:00
-              </div>
-              <div className="group">
-                {canPlay && !framesOnly && (
+            {film && (
+              <div className="boardTop">
+                <div>
                   <button
-                    aria-label={sound ? 'Mute' : 'Enable sound'}
-                    aria-pressed={sound}
-                    onClick={() => setSound(!sound)}
+                    disabled={out.quality === 'project'}
+                    aria-pressed={showBoard}
+                    onClick={() => {
+                      play(false)
+                      split(false)
+                      viewBoard(true)
+                    }}
                   >
-                    {sound ? <Volume2 /> : <VolumeX />}
+                    <LayoutGrid />
+                    Storyboard
+                  </button>
+                  <button aria-pressed={!showBoard} onClick={() => viewBoard(false)}>
+                    <Video />
+                    {movie(out) ? 'Playback' : 'Shot view'}
+                  </button>
+                </div>
+                {!archived && (
+                  <button
+                    className="accent"
+                    disabled={readonly}
+                    onClick={() => render(movie(out) ? 'final' : 'preview')}
+                  >
+                    <Check />
+                    {movie(out) ? 'Render master' : 'Approve & render'}
                   </button>
                 )}
-                <button
-                  aria-label="Previous shot"
-                  disabled={index === 0}
-                  onClick={() => scrub(still[Math.max(0, index - 1)])}
-                >
-                  <ChevronLeft />
-                </button>
-                {canPlay ? (
-                  <button className="play" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>
-                    {playing ? <Pause /> : <Play />}
-                  </button>
-                ) : isSplit || archived ? (
-                  <span className="time">Stills</span>
-                ) : (
-                  <button disabled={readonly} onClick={() => render('preview')}>
-                    Render preview
-                  </button>
-                )}
-                <button
-                  aria-label="Next shot"
-                  disabled={index === 3}
-                  onClick={() => scrub(still[Math.min(3, index + 1)])}
-                >
-                  <ChevronRight />
-                </button>
               </div>
-              <span className="time">F {String(frame + 1).padStart(3, '0')}</span>
-            </div>
-            <div className="track">
-              <div className="ruler">
-                {cuts.map((c) => (
-                  <span key={c} style={{ left: (c / total) * 100 + '%' }}>
-                    {fmt(c / 24)}s
-                  </span>
+            )}
+            {showBoard ? (
+              <div className="storyBoard">
+                <div className="overview">
+                  <div className="meta">
+                    {chapters.length} {chapters.length === 1 ? 'chapter' : 'chapters'} · {shots.length}{' '}
+                    {shots.length === 1 ? 'shot' : 'shots'} · {clock(total / 24)}
+                  </div>
+                  <h1>{filmTitle(take)}</h1>
+                  <details open>
+                    <summary>Creative brief</summary>
+                    <p>{original?.note || take.note}</p>
+                  </details>
+                  {chapters.length > 1 && (
+                    <nav aria-label="Chapters">
+                      {chapters.map(({ first, name }, j) => (
+                        <a key={first} href={'#chapter-' + first}>
+                          {name.replace(/^\d+\s*\/\s*/, '')}
+                        </a>
+                      ))}
+                    </nav>
+                  )}
+                </div>
+                {chapters.map(({ first, name }, j) => (
+                  <section key={first} id={'chapter-' + first}>
+                    <h3>
+                      <small>{fmt(j + 1)}</small>
+                      {name.replace(/^\d+\s*\/\s*/, '')}
+                      <time>{clock(cuts[first] / 24)}</time>
+                    </h3>
+                    <div className="tiles">
+                      {take.shots.slice(first, chapters[j + 1]?.first).map((scene, k) => {
+                        const i = k + first
+                        return (
+                          <button
+                            key={i}
+                            onClick={() => showScene(i)}
+                            aria-pressed={index === i}
+                            aria-label={'Review shot ' + (i + 1) + ' ' + shots[i]}
+                          >
+                            <div>
+                              <img loading="lazy" src={thumb(out, i)} alt="" />
+                              <span>
+                                {fmt(i + 1)} {!archived && data?.locks.includes(i + 1) && <Lock />}
+                              </span>
+                              <time>{scene.seconds}s</time>
+                            </div>
+                            <strong>
+                              {shots[i]}{' '}
+                              <small>
+                                {scene.framing} · {scene.move}
+                              </small>
+                            </strong>
+                            <p>{scene.beat}</p>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </section>
                 ))}
               </div>
-              <input
-                aria-label="Timeline"
-                disabled={!canPlay}
-                type="range"
-                min="0"
-                max={endFrame}
-                value={frame}
-                onChange={(e) => scrub(+e.target.value)}
-              />
-              <div className="clips">
-                {shots.map((n, i) => (
-                  <button
-                    key={n}
-                    aria-label={n}
-                    aria-pressed={i === index}
-                    onClick={() => scrub(still[i])}
-                    style={{ flex: cuts[i + 1] - cuts[i] }}
+            ) : (
+              <>
+                <div className={'monitor ' + (isSplit ? 'dual' : '')}>
+                  {isSplit && previous && other && viewer(other, previous)}
+                  {viewer(out, take)}
+                </div>
+                <div className="transport">
+                  <div className="time">
+                    <strong>
+                      {film ? clock(frame / 24) : fmt(Math.floor(frame / 24))}:{fmt(frame % 24)}
+                    </strong>{' '}
+                    / {film ? clock(total / 24) : fmt(total / 24) + ':00'}
+                  </div>
+                  <div className="group">
+                    {canPlay && !framesOnly && (
+                      <button
+                        aria-label={sound ? 'Mute' : 'Enable sound'}
+                        aria-pressed={sound}
+                        onClick={() => setSound(!sound)}
+                      >
+                        {sound ? <Volume2 /> : <VolumeX />}
+                      </button>
+                    )}
+                    <button
+                      aria-label="Previous shot"
+                      disabled={index === 0}
+                      onClick={() => scrub(still[Math.max(0, index - 1)])}
+                    >
+                      <ChevronLeft />
+                    </button>
+                    {canPlay ? (
+                      <button className="play" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>
+                        {playing ? <Pause /> : <Play />}
+                      </button>
+                    ) : isSplit || archived || film ? (
+                      <span className="time">Stills</span>
+                    ) : (
+                      <button disabled={readonly} onClick={() => render('preview')}>
+                        Render preview
+                      </button>
+                    )}
+                    <button
+                      aria-label="Next shot"
+                      disabled={index === shots.length - 1}
+                      onClick={() => scrub(still[Math.min(shots.length - 1, index + 1)])}
+                    >
+                      <ChevronRight />
+                    </button>
+                  </div>
+                  <span className="time">F {String(frame + 1).padStart(3, '0')}</span>
+                </div>
+                <div ref={timelineRef} className={film ? 'filmstrip' : ''}>
+                  <div
+                    className="track"
+                    style={film ? { minWidth: Math.max(420, (total / 24) * 30) } : undefined}
                   >
-                    {out.quality !== 'project' && <img alt="" src={thumb(out, i)} />}
-                    <span>
-                      {fmt(i + 1)} <em>{n}</em>
-                    </span>
-                    {!archived && data?.locks.includes(i + 1) && <Lock />}
-                  </button>
-                ))}
-              </div>
-              <i className="needle" style={{ left: (frame / endFrame) * 100 + '%' }} />
-            </div>
+                    {film && (
+                      <div className="chapters">
+                        {chapters.map(({ name, first }, j) => (
+                          <button
+                            key={first}
+                            onClick={() => scrub(still[first])}
+                            title={name}
+                            style={{
+                              left: (100 * cuts[first]) / total + '%',
+                              width:
+                                (100 * (cuts[chapters[j + 1]?.first ?? shots.length] - cuts[first])) / total +
+                                '%',
+                            }}
+                          >
+                            {name.replace(/^\d+\s*\/\s*/, '')}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="ruler">
+                      {cuts.map((c) => (
+                        <span key={c} style={{ left: (c / total) * 100 + '%' }}>
+                          {film ? clock(c / 24) : fmt(c / 24) + 's'}
+                        </span>
+                      ))}
+                    </div>
+                    <input
+                      aria-label="Timeline"
+                      disabled={!canPlay}
+                      type="range"
+                      min="0"
+                      max={endFrame}
+                      value={frame}
+                      onChange={(e) => scrub(+e.target.value)}
+                    />
+                    <div className="clips">
+                      {shots.map((n, i) => (
+                        <button
+                          key={i}
+                          aria-label={film ? 'Shot ' + (i + 1) + ' ' + n : n}
+                          aria-pressed={i === index}
+                          onClick={() => scrub(still[i])}
+                          style={{ flex: cuts[i + 1] - cuts[i] }}
+                        >
+                          {out.quality !== 'project' && <img alt="" src={thumb(out, i)} />}
+                          <span>
+                            {fmt(i + 1)} <em>{n}</em>
+                          </span>
+                          {!archived && data?.locks.includes(i + 1) && <Lock />}
+                        </button>
+                      ))}
+                    </div>
+                    <i className="needle" style={{ left: (frame / endFrame) * 100 + '%' }} />
+                  </div>
+                </div>
+              </>
+            )}
             <div className="credit">
               <span>
                 {take.stats
@@ -613,7 +862,7 @@ function App() {
               </span>
             </div>
           </div>
-          <aside>
+          <aside ref={inspector}>
             <div className="title">
               <span>SHOT {fmt(index + 1)}</span>
               {archived ? (
@@ -646,6 +895,16 @@ function App() {
               )}
             </div>
             <h2>{shots[index]}</h2>
+            {film && (
+              <small className="sceneInfo">
+                {s.chapter} · {s.seconds}s · {s.time}
+              </small>
+            )}
+            {showBoard && (
+              <button className="inspect" onClick={() => showScene(index)}>
+                Inspect shot {fmt(index + 1)} <ArrowRight />
+              </button>
+            )}
             {short && s.beat && <p className="beat">{s.beat}</p>}
             <div className="line">
               <Sparkles /> Director’s note
@@ -663,11 +922,13 @@ function App() {
                     ? 'Previous takes are read-only.'
                     : lock
                       ? 'Unlock to edit'
-                      : short
-                        ? 'Add a second of silence. Make the signal glow amber.'
-                        : index === 2 && take.asset.assembly
-                          ? 'Hold the glass apart half a second longer. Change the rim light to ice blue.'
-                          : 'Describe a change to this shot…'
+                      : film
+                        ? 'Move in close. Change the light to dusk and hold for eight seconds.'
+                        : short
+                          ? 'Add a second of silence. Make the signal glow amber.'
+                          : index === 2 && take.asset.assembly
+                            ? 'Hold the glass apart half a second longer. Change the rim light to ice blue.'
+                            : 'Describe a change to this shot…'
                 }
               />
               <div>
@@ -686,6 +947,51 @@ function App() {
               <SlidersHorizontal /> Inspector
             </div>
             <fieldset onFocus={() => play(false)} disabled={readonly || lock}>
+              {film && (
+                <>
+                  {(['chapter', 'beat'] as const).map((field) => (
+                    <label key={field} className="beatInput">
+                      {field === 'chapter' ? 'Chapter' : 'Story beat'}
+                      {field === 'beat' ? (
+                        <textarea
+                          maxLength={200}
+                          value={manual.beat}
+                          onChange={(e) => adjust({ ...draft, beat: e.target.value.replace(/[\n\r]/g, ' ') })}
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          maxLength={64}
+                          value={manual.chapter}
+                          onChange={(e) => adjust({ ...draft, chapter: e.target.value })}
+                        />
+                      )}
+                    </label>
+                  ))}
+                  {(['location', 'subject', 'action', 'time', 'framing'] as const).map((field) => {
+                    const options = {
+                      location: locations,
+                      subject: [...subjects, ...(data?.assets.filter((a) => a.endsWith('.glb')) || [])],
+                      action: ['idle', 'travel', 'arrive', 'depart', 'rise', 'pulse'],
+                      time: ['dawn', 'day', 'dusk', 'night'],
+                      framing: ['wide', 'medium', 'close'],
+                    }[field]
+                    return (
+                      <label key={field}>
+                        {field[0].toUpperCase() + field.slice(1)}
+                        <select
+                          value={manual[field]}
+                          onChange={(e) => adjust({ ...draft, [field]: e.target.value })}
+                        >
+                          {options.map((value) => (
+                            <option key={value}>{value}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )
+                  })}
+                </>
+              )}
               {(['move', 'focus', 'finish'] as const).map(
                 (k, i) =>
                   (k === 'move' || (!short && index !== 0 && (k !== 'finish' || take.asset.assembly))) && (
@@ -697,13 +1003,15 @@ function App() {
                         onChange={(e) => adjust({ ...draft, [k]: e.target.value })}
                       >
                         {[
-                          short
-                            ? ['orbit', 'dolly', 'track', 'static']
-                            : index === 0
-                              ? ['dolly', 'track']
-                              : index === 1
-                                ? ['orbit', 'dolly', 'track']
-                                : ['orbit', 'dolly', 'track', 'static'],
+                          film
+                            ? ['dolly', 'track', 'orbit', 'static', 'crane']
+                            : short
+                              ? ['orbit', 'dolly', 'track', 'static']
+                              : index === 0
+                                ? ['dolly', 'track']
+                                : index === 1
+                                  ? ['orbit', 'dolly', 'track']
+                                  : ['orbit', 'dolly', 'track', 'static'],
                           ['front', 'barrel', 'pull'],
                           ['graphite', 'silver', 'bronze'],
                         ][i].map((v) => (
@@ -729,7 +1037,13 @@ function App() {
               ).map((k) => {
                 const [min, max, step, unit, title] = {
                   lens: [short ? 28 : 36, short ? 85 : 105, 1, ' mm', 'Lens'],
-                  seconds: [3, 12, 1, ' s', 'Duration'],
+                  seconds: [
+                    film ? Math.max(2, 6 - total / 24 + s.seconds!) : 3,
+                    film ? Math.min(15, 300 - total / 24 + s.seconds!) : 12,
+                    1,
+                    ' s',
+                    'Duration',
+                  ],
                   power: [0.35, 2.5, 0.05, '×', 'Intensity'],
                   angle: [-45, 45, 1, '°', 'Angle'],
                   hold: [6, 60, 2, ' f', 'Hold'],
@@ -759,13 +1073,15 @@ function App() {
                 (k) =>
                   (short || k !== 'backdrop' || index !== 0) && (
                     <label key={k}>
-                      {short
-                        ? { key: 'Moonlight', rim: 'Signal', backdrop: 'Sky' }[k]
-                        : k === 'key'
-                          ? 'Key light'
-                          : k === 'rim'
-                            ? 'Rim light'
-                            : 'Backdrop'}
+                      {film
+                        ? { key: 'Key light', rim: 'Rim light', backdrop: 'Sky' }[k]
+                        : short
+                          ? { key: 'Moonlight', rim: 'Signal', backdrop: 'Sky' }[k]
+                          : k === 'key'
+                            ? 'Key light'
+                            : k === 'rim'
+                              ? 'Rim light'
+                              : 'Backdrop'}
                       <span>{manual[k]}</span>
                       <input
                         type="color"
@@ -776,12 +1092,12 @@ function App() {
                     </label>
                   ),
               )}
-              {index === 3 && (
+              {(film || index === 3) && (
                 <label>
                   Title
                   <input
                     type="text"
-                    maxLength={short ? 32 : 24}
+                    maxLength={film ? 28 : short ? 32 : 24}
                     value={manual.title ?? ''}
                     onChange={(e) => adjust({ ...draft, title: e.target.value })}
                   />
@@ -791,8 +1107,12 @@ function App() {
               {Object.keys(changes).length > 0 && (
                 <div className="actions">
                   <button onClick={() => adjust({})}>Reset</button>
-                  <button className="accent" disabled={invalidTitle} onClick={() => revise(changes)}>
-                    Apply to shot
+                  <button
+                    className="accent"
+                    disabled={invalidTitle || !!(film && (!manual.beat?.trim() || !manual.chapter?.trim()))}
+                    onClick={() => revise(changes)}
+                  >
+                    {film ? 'Update storyboard' : 'Apply to shot'}
                   </button>
                 </div>
               )}
@@ -810,24 +1130,30 @@ function App() {
       ) : (
         <div className="empty">
           <Aperture size={48} />
-          <h1>{busy ? 'Developing your first cut' : 'Direct a short film or product spot'}</h1>
+          <h1>{busy ? 'Developing your first cut' : 'What happens in your film?'}</h1>
           <p>
             {busy
               ? 'The review timeline will open when this job finishes.'
-              : 'Four scenes with editable lighting, motion and cameras in Blender.'}
+              : 'Turn a brief into an editable storyboard. Review every shot before rendering.'}
           </p>
           {!busy && data && (
             <div className="actions">
-              <button onClick={() => post('start', { action: 'sample', asset: 'signal', quality: 'board' })}>
-                <RadioTower /> Try Last Signal
-              </button>
-              <button onClick={() => post('start', { action: 'sample', asset: 'umbra', quality: 'board' })}>
-                <Box />
-                Try First Light
+              <button
+                onClick={() =>
+                  post('start', {
+                    action: 'sample',
+                    asset: 'film',
+                    seconds: 180,
+                    note: data.filmBrief || FILM_BRIEF,
+                    quality: 'board',
+                  })
+                }
+              >
+                <LayoutGrid /> Sample storyboard
               </button>
               <button className="accent" onClick={startNew}>
                 <Film />
-                New film
+                Plan storyboard
               </button>
             </div>
           )}
@@ -840,6 +1166,40 @@ function App() {
         <div className="spacer" />
         {data?.metrics.total && data.metrics.available + ' GiB available / ' + data.metrics.total + ' GiB'}
       </footer>
+      {confirmQuality && take && (
+        <div className="shade">
+          <div className="dialog" role="dialog" aria-modal="true" aria-label="Approve storyboard">
+            <div className="title">
+              <h2>Approve storyboard?</h2>
+              <button aria-label="Close" onClick={() => confirmRender('')}>
+                <X />
+              </button>
+            </div>
+            <p>
+              Render {shots.length} saved {shots.length === 1 ? 'shot' : 'shots'} at 24 fps for a total of{' '}
+              {clock(total / 24)}. This {confirmQuality === 'final' ? '1080p master' : 'preview'} contains{' '}
+              {total.toLocaleString()} frames and may take a while.
+            </p>
+            {pendingShots.length > 0 && (
+              <p role="alert">
+                Unsubmitted notes or changes in shot {pendingShots.join(', ')} won’t appear in this render.
+              </p>
+            )}
+            {error && <p role="alert">{error}</p>}
+            <div className="actions">
+              <button onClick={() => confirmRender('')}>Keep reviewing</button>
+              <button
+                className="accent"
+                disabled={readonly}
+                onClick={() => post('start', { action: 'render', base: take.id, quality: confirmQuality })}
+              >
+                <Video />
+                Start render
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {modal && (
         <div className="shade">
           <div className="dialog" role="dialog" aria-modal="true" aria-label="New film">
@@ -850,18 +1210,42 @@ function App() {
               </button>
             </div>
             <div className="modes" aria-label="Film type">
-              <button aria-pressed={asset === 'signal'} onClick={() => selectAsset('signal')}>
+              <button aria-pressed={asset === 'film'} onClick={() => selectAsset('film')}>
                 <Clapperboard />
-                <strong>Short film</strong>
+                <strong>Story</strong>
+                <small>6s – 5 min</small>
+              </button>
+              <button aria-pressed={asset === 'signal'} onClick={() => selectAsset('signal')}>
+                <RadioTower />
+                <strong>Observatory</strong>
                 <small>Last Signal · Sci-fi</small>
               </button>
-              <button aria-pressed={asset !== 'signal'} onClick={() => selectAsset('umbra')}>
+              <button
+                aria-pressed={asset !== 'signal' && asset !== 'film'}
+                onClick={() => selectAsset('umbra')}
+              >
                 <Box />
                 <strong>Product film</strong>
                 <small>First Light · 12s</small>
               </button>
             </div>
-            {asset === 'signal' ? (
+            {asset === 'film' ? (
+              <div className="runtime">
+                <label>
+                  <Clock3 /> Target length{' '}
+                  <input
+                    type="number"
+                    min={6}
+                    max={300}
+                    step={1}
+                    value={runtime}
+                    onChange={(e) => setRuntime(e.target.value)}
+                  />{' '}
+                  seconds
+                </label>
+                <strong>{validRuntime ? clock(seconds) : '6–300 s'}</strong>
+              </div>
+            ) : asset === 'signal' ? (
               <div className="storyline">
                 <p>A night at a remote observatory. Direct each scene for 3–12 seconds.</p>
                 <div>
@@ -879,7 +1263,7 @@ function App() {
                   Product
                   <select value={asset} onChange={(e) => selectAsset(e.target.value)}>
                     {data?.assets
-                      .filter((a) => a !== 'signal')
+                      .filter((a) => a !== 'signal' && a !== 'film')
                       .map((a) => (
                         <option value={a} key={a}>
                           {a === 'umbra' ? 'UMBRA 50 · cinema lens' : a}
@@ -900,11 +1284,50 @@ function App() {
               onChange={(e) => describe(e.target.value)}
               aria-label="Creative brief"
             />
+            {asset === 'film' && (
+              <details className="library">
+                <summary>Available sets, subjects and custom GLBs</summary>
+                <p>Sets · {locations.join(', ')}</p>
+                <p>Subjects · {subjects.slice(0, -1).join(', ')}, or an empty scene.</p>
+                <p>
+                  Place an embedded GLB in assets and name it in the brief. You can also pick it in the shot
+                  inspector.
+                </p>
+              </details>
+            )}
             {error && <p role="alert">{error}</p>}
             {data?.locks.length ? (
               <p role="alert">Unlock all shots in the latest take before starting a new film.</p>
             ) : null}
             <div className="actions">
+              {asset === 'film' && (
+                <>
+                  <button
+                    className="sampleFilm"
+                    disabled={busy || !!data?.locks.length}
+                    onClick={() =>
+                      post('start', {
+                        action: 'sample',
+                        asset,
+                        seconds: 180,
+                        note: data?.filmBrief || FILM_BRIEF,
+                        quality: 'board',
+                      })
+                    }
+                  >
+                    The Last Beacon · 3 min sample
+                  </button>
+                  <button
+                    className="accent"
+                    disabled={busy || !validRuntime || !brief.trim() || !!data?.locks.length}
+                    onClick={() =>
+                      post('start', { action: 'create', note: brief, asset, seconds, quality: 'board' })
+                    }
+                  >
+                    Plan storyboard <ArrowRight />
+                  </button>
+                </>
+              )}
               {['signal', 'umbra'].includes(asset) && (
                 <button
                   disabled={busy || !!data?.locks.length}
@@ -914,17 +1337,18 @@ function App() {
                   Try sample
                 </button>
               )}
-              {(['board', 'preview'] as const).map((q) => (
-                <button
-                  disabled={busy || !brief.trim() || !!data?.locks.length}
-                  className={q === 'preview' ? 'accent' : ''}
-                  key={q}
-                  onClick={() => post('start', { action: 'create', note: brief, asset, quality: q })}
-                >
-                  {q === 'preview' && <Check />}
-                  {q === 'board' ? 'Storyboard' : 'Generate film'}
-                </button>
-              ))}
+              {asset !== 'film' &&
+                (['board', 'preview'] as const).map((q) => (
+                  <button
+                    disabled={busy || !brief.trim() || !!data?.locks.length}
+                    className={q === 'preview' ? 'accent' : ''}
+                    key={q}
+                    onClick={() => post('start', { action: 'create', note: brief, asset, quality: q })}
+                  >
+                    {q === 'preview' && <Check />}
+                    {q === 'board' ? 'Storyboard' : 'Generate film'}
+                  </button>
+                ))}
             </div>
           </div>
         </div>

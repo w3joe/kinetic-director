@@ -8,24 +8,44 @@ from director import inspect_asset as describe
 
 mcp = FastMCP(
     "Kinetic",
-    instructions="""Direct editable Blender films. For cinematic shorts use asset signal, a night observatory, a transmission, a dish turning and a celestial reply, each 3-12 seconds at 24fps. For 12-second product films use umbra or a GLB. Inspect the product, decide the mood, camera, light and timing for four shots, then ask the Qwen4 worker to design them. Use job_status before the next action. Review validate_cut, only lock shots the user explicitly approves and send shot-specific notes. Never claim a render is complete before job_status reports complete.""",
+    instructions="""Default to Story mode. Use plan_storyboard with the user's idea and target seconds. Kinetic plans chapters and shots using local Qwen4. Check job_status and validate_cut, then let the user review the storyboard. Only render or lock shots when requested. Use generate_shot with asset signal for the special radio observatory film or umbra for a lens commercial. Never substitute a different asset. Never claim a render is complete before job_status reports complete.""",
 )
 
 
 @mcp.tool()
-def inspect_asset(asset: str = "umbra") -> dict:
+def plan_storyboard(brief: str, seconds: int = 180) -> dict:
+    """Plan a story and render one still per shot. Use 6–300 seconds, 180 for three minutes. Returns a job ID. Wait for approval before rendering a movie."""
+    return studio.start(
+        "create",
+        note=brief,
+        asset="film",
+        seconds=seconds,
+        quality="board",
+        origin="MCP",
+    )
+
+
+@mcp.tool()
+def inspect_asset(asset: str = "film") -> dict:
     """Inspect supported parts and available local, embedded GLBs before planning."""
     return {
         "asset": describe(asset),
-        "available": ["umbra", "signal"] + [p.name for p in ASSETS.glob("*.glb")],
-        "frames": [168, 144, 216, 192] if asset == "signal" else [72, 48, 96, 72],
+        "available": ["film", "umbra", "signal"]
+        + [p.name for p in ASSETS.glob("*.glb")],
+        "frames": []
+        if asset == "film"
+        else [168, 144, 216, 192]
+        if asset == "signal"
+        else [72, 48, 96, 72],
         "fps": 24,
     }
 
 
 @mcp.tool()
-def generate_shot(brief: str, asset: str = "umbra", quality: str = "board") -> dict:
-    """Direct four linked shots through local Qwen4. Set asset=signal for a cinematic observatory short, umbra for the lens. Include visual instructions for each shot. quality: board, preview, project or final. Returns job ID."""
+def generate_shot(
+    brief: str, asset: str = "film", quality: str = "board", seconds: int = 180
+) -> dict:
+    """Direct a film with local Qwen4. Default film supports 6-300 seconds. Set asset=signal for a cinematic observatory short, umbra for the lens. Include visual instructions for each shot. quality: board, preview, project or final. Returns job ID."""
     if asset == "umbra" and (
         "observatory" in brief.lower() or "radio telescope" in brief.lower()
     ):
@@ -33,13 +53,18 @@ def generate_shot(brief: str, asset: str = "umbra", quality: str = "board") -> d
             "The observatory requires asset=signal. Retry without substituting the lens."
         )
     return studio.start(
-        "create", note=brief, asset=asset, quality=quality, origin="MCP"
+        "create",
+        note=brief,
+        asset=asset,
+        quality=quality,
+        origin="MCP",
+        seconds=seconds,
     )
 
 
 @mcp.tool()
-def revise_shot(take: str, shot: int, note: str, quality: str = "preview") -> dict:
-    """Revise one unlocked shot numbered 1-4 in current take through local Qwen4."""
+def revise_shot(take: str, shot: int, note: str, quality: str = "board") -> dict:
+    """Revise one unlocked shot by its one-based number in the current take through local Qwen4."""
     return studio.start(
         "revise", note=note, shot=shot, base=take, quality=quality, origin="MCP"
     )

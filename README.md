@@ -1,8 +1,28 @@
 # Kinetic
 
-Direct an animated short or product film on a single GB10. Ask for a change to just one shot, then open the camera paths, geometry, lights and timeline in Blender.
+Give Kinetic a premise and a running time. It plans a storyboard, renders a still for every shot and lets you direct changes before making the film. The cameras, sets, lights, animation and master edit stay editable in Blender on a single GB10.
 
-[Last Signal · 30s](docs/media/Last-Signal-1080p.mp4) · [First Light · 12s](docs/media/First-Light-1080p.mp4) · [One-page brief](docs/Kinetic.pdf) · [Setup](docs/portable.md)
+[The Last Beacon · 3 min](docs/media/The-Last-Beacon.mp4) · [Storyboard PDF](docs/media/Beacon-Storyboard.pdf) · [Last Signal · 30s](docs/media/Last-Signal-1080p.mp4) · [First Light · 12s](docs/media/First-Light-1080p.mp4) · [One-page brief](docs/Kinetic.pdf) · [Setup](docs/portable.md)
+
+## The Last Beacon
+
+![A golden light crosses the drowned city, the mountains and forest to reach the coast at dawn](docs/media/Beacon.jpg)
+
+
+A courier drone has one light left. A ship is drifting toward the rocks. Can the courier reach the lighthouse by dawn?
+
+This run started with a paragraph in Perplexity Portable Computer. Local PPLX 27B called Kinetic’s `plan_storyboard` tool. Qwen4 planned six chapters and 24 shots in 94 seconds. With the score, Blender stills and PDF, the board took 126 seconds from the tool call. After reviewing it we rendered the same take from the CLI at 768 × 432. Its 4,320 frames run exactly three minutes at 24 fps. The bundled sample uses a separate hand-directed interpretation of the same premise for repeatable testing.
+
+### Direct your own story
+
+![The six-chapter storyboard in the review app with the shot inspector and approval controls](docs/media/story-editor.png)
+
+1. Choose **New film → Story**. Story is the default, set to 180 seconds. Choose 6–300 seconds and describe the opening, turning point and ending. For a particular shot count, include a numeral such as “12 shots” in the brief. Kinetic supports up to 40 shots, each 2–15 seconds long.
+2. Choose **Plan storyboard**, or use the [local Portable prompt](docs/portable.md#direct-and-verify-a-take) for the full orchestrated workflow. Review the shot timings, camera choices and pictures by chapter. Export a PDF for feedback.
+3. Lock approved shots. Click any unlocked shot and give a direction, or adjust the controls in the inspector. Use the duration slider to change the running time. Natural-language Story revisions preserve the shot’s duration.
+4. Select **Approve & render**, then **Start render**. Switch to **Playback** to watch the cut with stereo sound. Use **Render master** for 1080p or export the editable Blender project.
+
+Story makes stylized 3D animations and previsualizations. Its seven sets are city, mountains, forest, coast, desert, space and studio. Subjects include a drone, sailboat or spacecraft, planet, beacon, tree, cabin and landscape-only shots. Name a trusted local GLB file in the brief to cast your own object. The renderer uses structured controls, so a written beat can describe details such as weather or stunts that the image only suggests. Check the stills before rendering. Character acting, dialogue and lip sync are outside this version.
 
 ## Last Signal
 
@@ -12,7 +32,7 @@ Five pulses interrupt the quiet at a mountain observatory. The dish turns, and s
 
 [Watch the smaller preview](docs/media/Last-Signal.mp4). We submitted this film in the Perplexity desktop app on the GB10. Portable used the downloaded PPLX 27B weights via a [local vLLM endpoint](docs/portable.md#smaller-pplx-memory-footprint-on-gb10). It called Kinetic over MCP. Qwen4 produced the four shot descriptions and controls in 11.89 seconds. The preview job took 45.16 seconds from tool call to encoded video. We then used the CLI to export that same take at 1080p. The timings exclude model startup and Portable’s planning time.
 
-Choose **New film → Short film** or give Portable this direction.
+Choose **New film → Observatory** or give Portable this direction.
 
 > Use only the local Kinetic MCP tools. Call generate_shot with asset signal and quality preview. Direct LAST SIGNAL, a 30-second short film. A moonlit observatory for 7 seconds, amber radio pulses for 6 seconds, dish turns for 9 seconds, sky answers with title LAST SIGNAL for 8 seconds.
 
@@ -40,7 +60,7 @@ Lock shots 1, 2 and 4. At 24 fps the extra half second adds 12 frames to the hol
 
 1. **Perplexity Portable Computer** runs the local PPLX 27B orchestrator. It can inspect the asset, plan shots, call Kinetic through MCP, check jobs, lock approved shots and request revisions.
 2. **Qwen4-35B-A3B** runs in a separate local inference process. It translates each brief into typed lighting, camera, motion and title controls. Kinetic validates those values. Model output is data and never executes as Python.
-3. **Blender** builds the sets, lens, cameras, materials, geometry and animation from those controls. Each project contains four editable scenes and a master cut in the Video Sequencer. FFmpeg encodes the rendered frames.
+3. **Blender** builds the sets, lens, cameras, materials, geometry and animation from those controls. Each project contains one editable scene per shot and a master cut in the Video Sequencer. FFmpeg encodes the rendered frames.
 4. **The review app** shows storyboards, playback, the shot inspector and synchronized take comparison. The app, CLI and MCP server share the same project history.
 
 ## Run the demo
@@ -56,11 +76,11 @@ npm --prefix web run build
 .venv/bin/python review.py
 ```
 
-Open [the screening room](http://127.0.0.1:7480) on the workstation. **Try sample** creates a storyboard using built-in controls. This checks Blender independently of either language model.
+Open [the screening room](http://127.0.0.1:7480) on the workstation. **Sample storyboard** creates a storyboard using built-in controls. This checks Blender independently of either language model.
 
-For the full demo, [connect Portable Computer](docs/portable.md#connect-portable-computer), select PPLX 27B locally (the Custom endpoint on our shared workstation), and direct the film in its composer. The review app updates when a job finishes.
+For the full product demo, [connect Portable Computer](docs/portable.md#connect-portable-computer), select PPLX 27B locally (the Custom endpoint on our shared workstation), and direct the film in its composer. The review app updates when a job finishes.
 
-> Use Kinetic to inspect umbra. Plan four shots with a warm eclipse, a match cut to the front rim, a 24-frame hold on the separated optics, and a final focus pull. Generate a storyboard. Check job status, then validate the cut and tell me where to find it.
+> Use Kinetic to inspect umbra. Use asset umbra. Plan four shots with a warm eclipse, a match cut to the front rim, a 24-frame hold on the separated optics, and a final focus pull. Generate a storyboard. Check job status, then validate the cut and tell me where to find it.
 
 Approve the storyboard and ask Portable to render the preview. Once complete, ask it to lock shots 1, 2 and 4 and apply the client note above to shot 3. Choose **Compare** in the review app. For an editable copy, choose **Export → Blender project** and select a numbered shot from Blender's scene menu.
 
@@ -84,10 +104,13 @@ These counts refer to the lossless frames before video compression. To verify yo
 The CLI lets you exercise each stage independently of the Portable orchestrator. Run these commands in a second terminal, one at a time. The `create` and `revise` commands require the [local Qwen4 worker](docs/portable.md#start-the-qwen4-worker). The `sample` command uses a built-in preset.
 
 ```bash
+.venv/bin/python studio.py sample --seconds 180 --wait
+.venv/bin/python studio.py create "TIDE LINE. A sailboat leaves the coast, crosses a storm and finds a lighthouse at night. Use 6 shots." --seconds 45 --wait
+.venv/bin/python studio.py render --quality preview --wait
 .venv/bin/python studio.py sample --asset signal --quality board --wait
 .venv/bin/python studio.py create "A 30-second short film about a signal from the moon. Blue-black sky and amber instruments." --asset signal --quality preview --wait
-.venv/bin/python studio.py sample --quality board --wait
-.venv/bin/python studio.py create "Warm eclipse, graphite lens, hold the glass apart for 24 frames, finish with a focus pull." --quality preview --wait
+.venv/bin/python studio.py sample --asset umbra --quality board --wait
+.venv/bin/python studio.py create "Warm eclipse, graphite lens, hold the glass apart for 24 frames, finish with a focus pull." --asset umbra --quality preview --wait
 .venv/bin/python studio.py lock "1 2 4"
 .venv/bin/python studio.py revise "Increase the hold from 24 to 36 frames and change only the rim to ice blue." --shot 3 --wait
 .venv/bin/python studio.py check
@@ -103,7 +126,7 @@ Each successful job writes to `studio/outputs/<job-id>/`. The job ID identifies 
 | Quality | Files |
 | --- | --- |
 | `project` | Editable `First-Light.blend`, shot decisions and validation data |
-| `board` | Project plus four stills and a `board.jpg` contact sheet |
+| `board` | Project, a still per shot, `board.jpg` and, in Story mode, `storyboard.pdf` |
 | `preview` | Board, 768 × 432 PNG sequence and `First-Light.mp4` |
 | `final` | Board, 1920 × 1080 PNG sequence and `First-Light.mp4` |
 
@@ -113,7 +136,7 @@ Both movie exports run at 24 fps. Each job includes a separate stereo WAV. Blend
 
 Place a trusted, self-contained `.glb` directly in `assets/` and select it under **New film**, or add `--asset product.glb` to `create`. Embed all buffers and images. The importer checks for mesh nodes, normalizes scale and centers the product. Leave the source unchanged when revisiting a take.
 
-The built-in lens has authored part groups and travel limits. Other products use a camera move in shot 3. Framing depends on the imported geometry, so inspect the board first. Both film modes use authored four-shot structures. The observatory story supports variations within that setting. Free-form sets, character acting, dialogue, lip sync and automatic disassembly of new products are outside this version.
+The built-in lens has authored part groups and travel limits. Other products use a camera move in shot 3. Framing depends on the imported geometry, so inspect the board first. Product and Observatory use four authored shots. Use Story for variable-length films. Imported products do not automatically separate into parts.
 
 ## Data and development
 
@@ -121,7 +144,7 @@ The review app binds to loopback. Kinetic passes the brief, shot controls and as
 
 Setup requires network access for packages, model downloads and sign-in. Select Local in Portable and decline cloud escalation for a local run. The [setup guide](docs/portable.md#troubleshooting) covers connection checks and common errors.
 
-Run the test suite with `.venv/bin/python -m pytest`. Short film controls and audio live in [story.py](story.py) with geometry in [story_scene.py](story_scene.py). Product controls live in [director.py](director.py), scene construction in [blender_scene.py](blender_scene.py), jobs in [studio.py](studio.py), frame reuse in [render.py](render.py) and the MCP tools in [portable.py](portable.py).
+Run the test suite with `.venv/bin/python -m pytest`. Story planning and scoring live in [film.py](film.py), scene construction in [film_scene.py](film_scene.py) and PDF export in [storyboard.py](storyboard.py). Observatory controls and audio live in [story.py](story.py) with geometry in [story_scene.py](story_scene.py). Product controls live in [director.py](director.py), scene construction in [blender_scene.py](blender_scene.py), jobs in [studio.py](studio.py), frame reuse in [render.py](render.py) and the MCP tools in [portable.py](portable.py).
 
 
 ## License

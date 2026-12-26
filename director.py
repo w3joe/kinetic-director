@@ -89,6 +89,14 @@ def validate(shots):
 def inspect_asset(name="umbra"):
     if not isinstance(name, str) or Path(name).name != name:
         raise ValueError("Use a product filename")
+    if name == "film":
+        return {
+            "name": name,
+            "film": True,
+            "story": True,
+            "assembly": False,
+            "parts": [],
+        }
     if name == "signal":
         return {
             "name": name,
@@ -141,7 +149,7 @@ def request(prompt, schema):
         "messages": [
             {
                 "role": "system",
-                "content": "You design precise Blender product films. Respond with JSON only.",
+                "content": "You design precise Blender shots and cinematic storyboards. Respond with JSON only.",
             },
             {"role": "user", "content": prompt},
         ],
@@ -235,6 +243,10 @@ def frame_counts(take):
 
 
 def validated(asset, shots):
+    if asset.get("film"):
+        import film
+
+        return film.validate(shots)
     if asset.get("story"):
         import story
 

@@ -38,10 +38,10 @@ export BLENDER="$HOME/.local/share/kinetic-tools/audio/blender-5.3/blender"
 
 The renderer discovers this path automatically. Set `BLENDER` to override it. A separate interactive installation can be selected with `KINETIC_VIEWER` for the review app’s **Open on workstation** action. Run the review app from the workstation’s desktop session for GUI access. Movie generation and WAV packing run headlessly.
 
-Test the entire render path on a four-frame board. This command creates a sample take and works without model weights.
+Test the entire render path on a four-shot board. This command creates a sample take and works without model weights.
 
 ```bash
-.venv/bin/python studio.py sample --quality board --wait
+.venv/bin/python studio.py sample --seconds 30 --quality board --wait
 .venv/bin/python studio.py check
 ```
 
@@ -90,7 +90,7 @@ On our shared GB10 the built-in profile failed during startup with a large Qwen4
 1. Let Portable finish its PPLX 27B download and install its GPU container image. Stop the built-in chat model in Local Inference before starting the separate instance. Keep the installed files. Leave about 40 GiB available for startup on a similar machine.
 2. Review and run `scripts/local-pplx start` from this checkout. It uses Docker with NVIDIA GPU access and the image digest for the tested vLLM 0.34.0 installation. It reads a single PPLX 27B snapshot from the desktop app’s local directory. Those locations can change between app versions. The script never stops other services.
 3. In **Settings → Local inference → Advanced → Custom inference endpoint**, set the base URL to `http://127.0.0.1:8197/v1`, leave the key empty and vision off, and test the connection. Confirm the model reads `pplx-27b`. Select **Local → Custom** in the composer. Check for the local indicator.
-4. Check readiness with `scripts/local-pplx status`. After the session use `scripts/local-pplx stop` to release memory. Start it again before selecting that endpoint next time. Only run one copy of the orchestrator.
+4. Check readiness with `scripts/local-pplx status`. After the session use `scripts/local-pplx stop` to release memory. Stop the custom server before relaunching Portable. The desktop app can auto-load its bundled model at startup. Open Portable first, stop its bundled model if it loaded, then start the custom server and select the endpoint. Two copies can exhaust unified memory.
 
 ### Register Kinetic
 
@@ -117,7 +117,13 @@ Only add local MCP servers you trust. [Perplexity's local server instructions](h
 
 ## Direct and verify a take
 
-For a narrative film, start with this prompt. Use `preview` in place of `board` to generate the moving film immediately.
+Story is the default. Start with a premise, target duration and any constraints. For example, try this in the local composer.
+
+> Use Kinetic plan_storyboard with seconds 180. THE LAST BEACON. A courier drone carries a seed of light out of a drowned city, over mountains and a forest to the coast. A ship drifts toward rocks. The drone gives up its light to wake a lighthouse. The ship turns to safety at dawn. Use 24 shots in six chapters. Blue nights and a gold pulse. Final title THE LAST BEACON. Give me the job ID.
+
+After the job finishes, open the storyboard in the review app. Click a shot to change its framing, lens, motion, lighting, subject or length. Export the PDF or choose **Approve & render** for a preview. To stay in Portable, ask it to call `validate_cut` and then `render_preview` with that take ID. Ask for a final export separately.
+
+For the optional **Observatory** mode, use this four-scene prompt. Use `preview` in place of `board` to generate the moving film immediately.
 
 > Use only the local Kinetic MCP tools. Call generate_shot with asset signal and quality board. Direct LAST SIGNAL, a 30-second science fiction film. A silver moon lights a remote observatory for 7 seconds. Track across a radio console receiving five amber pulses for 6 seconds. Orbit the turning dish for 9 seconds. The sky answers for 8 seconds and the title appears. Tell me the job ID.
 
@@ -127,7 +133,7 @@ For the lens demo, send these prompts in order. Wait for each job to complete be
 
 **1. Establish the look**
 
-> Use Kinetic's inspect_asset for umbra. Direct a 12-second film. Start with an eclipse, match it to the rim of the UMBRA lens, orbit the separated glass with a 24-frame hold, then finish on a focus pull and the title UMBRA 50. Choose an amber rim and graphite finish. Call generate_shot with quality board. Check job_status until complete and validate_cut. Return the take ID and output folder.
+> Use Kinetic's inspect_asset for umbra. Direct a 12-second film. Start with an eclipse, match it to the rim of the UMBRA lens, orbit the separated glass with a 24-frame hold, then finish on a focus pull and the title UMBRA 50. Choose an amber rim and graphite finish. Call generate_shot with asset umbra and quality board. Check job_status until complete and validate_cut. Return the take ID and output folder.
 
 **2. Render the baseline**
 

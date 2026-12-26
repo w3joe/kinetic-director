@@ -41,6 +41,15 @@ def jobfile(key):
     return HOME / "jobs" / (key + ".json")
 
 
+def worker_alive(pid):
+    # A child can have exited while its original CLI parent still holds a zombie.
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return fields[0] not in ("Z", "X")
+
+
 def status(key):
     j = read(jobfile(key))
     if not j:
@@ -48,8 +57,8 @@ def status(key):
     if (
         j["state"] == "running"
         and j.get("pid")
-        and not Path(f"/proc/{j['pid']}").exists()
         and sys.platform == "linux"
+        and not worker_alive(j["pid"])
     ):
         j.update(state="failed", error="Worker exited. Retry the job.")
     return j
@@ -70,15 +79,15 @@ def active(db):
 
 
 def locks(numbers):
-    if not isinstance(numbers, list) or any(
-        type(n) != int or not 1 <= n <= 4 for n in numbers
-    ):
-        raise ValueError("Use shot numbers 1–4")
     with mutex():
         db = state()
         if active(db):
             raise ValueError("Wait until the current job finishes")
-        latest(db)
+        count = len(latest(db)["shots"])
+        if not isinstance(numbers, list) or any(
+            type(n) != int or not 1 <= n <= count for n in numbers
+        ):
+            raise ValueError(f"Use shot numbers 1–{count}")
         db["locks"] = sorted(set(numbers))
         write(STATE, db)
     return db["locks"]
@@ -88,14 +97,25 @@ def start(
     action,
     note="",
     shot=0,
-    quality="preview",
-    asset="umbra",
+    quality=None,
+    asset="film",
     base=None,
     origin="CLI",
     controls=None,
+    seconds=180,
 ):
+    if (
+        asset == "film"
+        and action in ("create", "sample")
+        and (type(seconds) != int or not 6 <= seconds <= 300)
+    ):
+        raise ValueError("Choose a story duration of 6–300 seconds")
+    if controls is not None and (action != "revise" or not isinstance(controls, dict)):
+        raise ValueError("Controls require a shot revision")
     if action not in ("create", "revise", "render", "sample"):
         raise ValueError("Invalid action")
+    if quality is None:
+        quality = "board" if action in ("create", "sample") else "preview"
     if quality not in ("preview", "board", "final", "project"):
         raise ValueError("Invalid quality")
     if not isinstance(note, str) or len(note) > 4000:
@@ -112,8 +132,9 @@ def start(
             if base != current["id"]:
                 raise ValueError("Take changed. Reload before editing.")
             if action == "revise":
-                if type(shot) != int or not 1 <= shot <= 4:
-                    raise ValueError("Choose shot 1–4")
+                count = len(current["shots"])
+                if type(shot) != int or not 1 <= shot <= count:
+                    raise ValueError(f"Choose shot 1–{count}")
                 if shot in db["locks"]:
                     raise ValueError("Shot is locked")
         else:
@@ -129,6 +150,7 @@ def start(
             "shot": shot,
             "base": base,
             "asset": asset,
+            "target_seconds": seconds,
             "quality": quality,
             "note": note,
             "state": "running",
@@ -175,16 +197,25 @@ def worker(key):
             take = parent
         else:
             stats = None
-            if asset.get("story"):
+            if asset.get("film"):
+                import film
+            elif asset.get("story"):
                 import story
             if action == "sample":
-                designs = story.defaults() if asset.get("story") else defaults()
+                if asset.get("film"):
+                    designs = film.defaults(j["target_seconds"])
+                else:
+                    designs = story.defaults() if asset.get("story") else defaults()
             else:
                 progress(
                     phase="Applying controls"
                     if j["controls"] is not None
                     else "Qwen4 · directing "
-                    + ("shot " + str(j["shot"]) if shots else "four shots")
+                    + (
+                        "shot " + str(j["shot"])
+                        if shots
+                        else ("storyboard" if asset.get("film") else "four shots")
+                    )
                 )
                 if j["controls"] is not None:
                     designs = list(shots)
@@ -192,6 +223,19 @@ def worker(key):
                         designs[j["shot"] - 1], **j["controls"]
                     )
                     designs = validated(asset, designs)
+                elif asset.get("film"):
+                    duration = (
+                        sum(x["seconds"] for x in shots)
+                        if shots
+                        else j["target_seconds"]
+                    )
+                    designs, stats = film.design(
+                        j["note"],
+                        shots,
+                        j["shot"] - 1 if shots else None,
+                        seconds=duration,
+                        progress=progress,
+                    )
                 elif asset.get("story"):
                     designs, stats = story.design(
                         j["note"], shots, j["shot"] - 1 if shots else None
@@ -200,7 +244,18 @@ def worker(key):
                     designs, stats = generate(
                         j["note"], asset, shots, j["shot"] - 1 if shots else None
                     )
+            if asset.get("film"):
+                designs = validated(asset, designs)
+                length = sum(x["seconds"] for x in designs)
+                if not 6 <= length <= 300 or (
+                    not shots and length != j["target_seconds"]
+                ):
+                    raise ValueError(
+                        "Story duration must match the requested runtime and stay within 6–300 seconds."
+                    )
             if shots:
+                if len(shots) != len(designs):
+                    raise ValueError("A revision must preserve the number of shots")
                 for n, (a, b) in enumerate(zip(shots, designs), 1):
                     if (n != j["shot"] or n in db["locks"]) and a != b:
                         raise ValueError("Protected shot changed")
@@ -214,6 +269,17 @@ def worker(key):
                 "base": j["base"],
                 "outputs": {},
             }
+        if take["asset"].get("film") and action != "render":
+            take["imports"] = {
+                s["subject"]: inspect_asset(s["subject"])["sha256"]
+                for s in take["shots"]
+                if s["subject"].lower().endswith(".glb")
+            }
+            if shots and any(
+                take["imports"].get(k, v) != v
+                for k, v in parent.get("imports", {}).items()
+            ):
+                raise ValueError("An imported file changed. Start a fresh film.")
         progress(phase="Validating")
         folder = HOME / "outputs" / key
         write(folder / "take.json", take)
@@ -272,10 +338,11 @@ if __name__ == "__main__":
         ],
     )
     parser.add_argument("note", nargs="?", default="")
-    parser.add_argument("--asset", default="umbra")
+    parser.add_argument("--asset", default="film")
+    parser.add_argument("--seconds", type=int, default=180)
     parser.add_argument("--shot", type=int, default=3)
     parser.add_argument(
-        "--quality", default="preview", choices=["board", "project", "preview", "final"]
+        "--quality", default=None, choices=["board", "project", "preview", "final"]
     )
     parser.add_argument("--wait", action="store_true")
     a = parser.parse_args()
@@ -290,19 +357,18 @@ if __name__ == "__main__":
             j = status(a.note or state()["last"])
         else:
             base = latest(state())["id"] if a.action in ("render", "revise") else None
-            j = start(
-                a.action,
-                a.note
-                or (
-                    (SIGNAL_BRIEF if a.asset == "signal" else BRIEF)
-                    if a.action in ("create", "sample")
-                    else ""
-                ),
-                a.shot,
-                a.quality,
-                a.asset,
-                base,
+            note = a.note
+            if not note and a.action in ("create", "sample"):
+                if a.asset == "film":
+                    import film
+
+                    note = film.BRIEF
+                else:
+                    note = SIGNAL_BRIEF if a.asset == "signal" else BRIEF
+            quality = a.quality or (
+                "board" if a.action in ("create", "sample") else "preview"
             )
+            j = start(a.action, note, a.shot, quality, a.asset, base, seconds=a.seconds)
         print(json.dumps(j), flush=True)
         if a.wait:
             while j["state"] == "running":

@@ -45,14 +45,25 @@ def telemetry():
 
 
 def snapshot():
+    try:
+        from film import BRIEF as film_brief
+    except ImportError:
+        film_brief = ""
     db = studio.state()
     last = studio.status(db["last"]) if db["last"] else None
+    for take in db["takes"]:
+        if take["asset"]["name"] == "film":
+            for output in take["outputs"].values():
+                output["storyboardPdf"] = (
+                    HOME / "outputs" / output["id"] / "storyboard.pdf"
+                ).is_file()
     return dict(
         **db,
         job=last,
         defaultBrief=BRIEF,
         shortBrief=SIGNAL_BRIEF,
-        assets=["umbra", "signal"]
+        filmBrief=film_brief,
+        assets=["film", "umbra", "signal"]
         + [f.name for f in ASSETS.glob("*.glb") if f.is_file() and not f.is_symlink()],
         metrics=telemetry(),
     )
@@ -126,7 +137,7 @@ class Server(BaseHTTPRequestHandler):
         if path == "/api/state":
             return self.reply(snapshot())
         if re.fullmatch(
-            r"/media/[a-f0-9]{12}/(First-Light\.(mp4|blend|wav)|board\.jpg|shot-[1-4]\.jpg|frames/[0-9]{4}\.png)",
+            r"/media/[a-f0-9]{12}/(First-Light\.(mp4|blend|wav)|board\.jpg|storyboard\.pdf|shot-(?:[1-9]|[1-3][0-9]|40)\.jpg|frames/[0-9]{4}\.png)",
             path,
         ):
             file = HOME / "outputs" / path[7:]

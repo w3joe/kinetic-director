@@ -35,12 +35,18 @@ def read(path, default=None):
 
 
 def scene_script(take):
+    if take["asset"].get("film"):
+        return ROOT / "film_scene.py"
     return ROOT / "story_scene.py" if take["asset"].get("story") else BLENDER
 
 
 def soundtrack(folder, take):
     path = folder / "First-Light.wav"
-    if take["asset"].get("story"):
+    if take["asset"].get("film"):
+        import film
+
+        film.score(path, take["shots"])
+    elif take["asset"].get("story"):
         import story
 
         story.score(path, take["shots"])
@@ -61,6 +67,8 @@ def prepare(folder, take, quality):
     }[quality]
     if asset.get("story") and quality != "final":
         samples = 4
+    if asset.get("film"):
+        samples = 6 if quality == "final" else 2
     job = {
         "folder": str(folder),
         "shots": shots,
@@ -73,12 +81,41 @@ def prepare(folder, take, quality):
         if asset.get("story")
         else [72, 1, 48, 70]
     )
-    if asset["name"] not in ("umbra", "signal"):
+    if asset.get("film"):
+        job["board"] = [
+            max(
+                1,
+                round(
+                    n
+                    * (
+                        0.8
+                        if s["title"]
+                        else 0.75
+                        if s["subject"] == "beacon"
+                        else 0.55
+                    )
+                ),
+            )
+            for n, s in zip(job["lengths"], shots)
+        ]
+        job["imports"] = {}
+        for subject in {
+            s["subject"] for s in shots if s["subject"].lower().endswith(".glb")
+        }:
+            actual = inspect_asset(subject)
+            if take.get("imports", {}).get(subject) != actual["sha256"]:
+                raise ValueError("A story asset has changed. Plan a new storyboard.")
+            job["imports"][subject] = str(ASSETS / subject)
+    elif asset["name"] not in ("umbra", "signal"):
         job["glb"] = str(ASSETS / asset["name"])
     version = digest(scene_script(take).read_text())
     keys = []
     for i, (s, n) in enumerate(zip(shots, job["lengths"])):
         fingerprint = digest([i, s, width, samples, asset, version, job["engine"]])
+        if asset.get("film"):
+            fingerprint = digest(
+                [fingerprint, take.get("imports", {}).get(s["subject"])]
+            )
         cache = HOME / "cache" / fingerprint
         cache.mkdir(parents=True, exist_ok=True)
         keys.append(fingerprint)
@@ -102,6 +139,7 @@ def run(folder, take, quality, progress=lambda **d: None):
     folder.mkdir(parents=True, exist_ok=True)
     job, keys = prepare(folder, take, quality)
     write(folder / "job.json", job)
+    progress(phase="Composing soundtrack")
     soundtrack(folder, take)
     total = sum(len(t["frames"]) for t in job["renders"])
     reused = sum(
@@ -164,15 +202,30 @@ def run(folder, take, quality, progress=lambda **d: None):
     ):
         raise ValueError("Mismatched camera centers")
     if quality != "project":
-        board = Image.new("RGB", (1536, 864))
+        cinematic = take["asset"].get("film")
+        cols = (
+            min(len(job["board"]), 4 if len(job["board"]) > 9 else 3)
+            if cinematic
+            else 2
+        )
+        rows = (len(job["board"]) + cols - 1) // cols
+        tw, th = (512, 288) if cols > 2 else (768, 432)
+        board = Image.new("RGB", (cols * tw, rows * th), "#101923")
         for i, frame in enumerate(job["board"]):
             with Image.open(HOME / "cache" / keys[i] / f"{frame:04}.png") as im:
                 if ImageStat.Stat(im.convert("L")).stddev[0] < 1:
                     raise ValueError(f"Blank frame in shot {i + 1}")
                 thumb = im.resize((768, 432), Image.Resampling.LANCZOS)
-                board.paste(thumb, (i % 2 * 768, i // 2 * 432))
+                board.paste(
+                    thumb.resize((tw, th), Image.Resampling.LANCZOS),
+                    (i % cols * tw, i // cols * th),
+                )
                 thumb.save(folder / f"shot-{i + 1}.jpg", quality=94)
         board.save(folder / "board.jpg", quality=95)
+        if cinematic:
+            from storyboard import publish
+
+            publish(folder, take["shots"])
     if quality in ("preview", "final"):
         progress(phase="Encoding film")
         frames = folder / "frames"

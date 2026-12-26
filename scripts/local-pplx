@@ -9,6 +9,10 @@ case "${1:-start}" in
   start) ;;
   *) echo "Usage: scripts/local-pplx [start|stop|status]" >&2; exit 2 ;;
 esac
+if docker top pplx-computer-vllm-keeper -eo args 2>/dev/null | grep -Ei 'vllm.*serve.*pplx-computer.*27b' >/dev/null; then
+  echo "Stop the bundled PPLX model in Portable’s Local Inference settings first to avoid loading two copies." >&2
+  exit 1
+fi
 if docker container inspect "$name" >/dev/null 2>&1; then
   docker start "$name"
 else

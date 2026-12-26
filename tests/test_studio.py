@@ -125,3 +125,30 @@ def test_short_revision_moves_timeline_and_protects_other_scenes(active_take):
     assert checks["changed"] == [2]
     assert checks["shots"][1]["rim"] == "#90DFFF"
     assert studio.start("render", base=checks["take"])["asset"] == "signal"
+
+
+def test_story_is_default_and_approvals_cover_the_entire_timeline(active_take):
+    job = studio.start("sample")
+    assert job["quality"] == "board" and job["asset"] == "film"
+    studio.worker(job["id"])
+    board = studio.check()
+    assert len(board["shots"]) == 24 and sum(board["frames"]) == 4320
+    assert studio.locks([1, 24]) == [1, 24]
+    with pytest.raises(ValueError):
+        studio.locks([25])
+    with pytest.raises(ValueError):
+        studio.start("revise", note="Replace", shot=24, base=board["take"])
+    edit = studio.start(
+        "revise",
+        note="Cool light",
+        shot=17,
+        base=board["take"],
+        controls={"rim": "#A8D8EA"},
+        quality="board",
+    )
+    studio.worker(edit["id"])
+    revised = studio.check()
+    assert revised["changed"] == [17]
+    assert revised["locks"] == [1, 24]
+    assert revised["shots"][16]["rim"] == "#A8D8EA"
+    assert studio.start("render", base=revised["take"])["quality"] == "preview"

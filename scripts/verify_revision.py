@@ -15,17 +15,21 @@ def verify(first, second, changed_shot):
     a, b = [json.loads((p / "take.json").read_text()) for p in (first, second)]
     if a["asset"] != b["asset"]:
         raise ValueError("The two takes use different assets")
-    if [i for i, (x, y) in enumerate(zip(a["shots"], b["shots"]), 1) if x != y] != [
-        changed_shot
-    ]:
+    if [
+        i
+        for i, (x, y) in enumerate(zip(a["shots"], b["shots"], strict=True), 1)
+        if x != y
+    ] != [changed_shot]:
         raise ValueError(f"Expected an edit to shot {changed_shot} only")
     identical = 0
     old_start = new_start = 1
-    for i, (old, new, default) in enumerate(
-        zip(a["shots"], b["shots"], [72, 48, 96, 72]), 1
-    ):
-        n_old = old["seconds"] * 24 if a["asset"].get("story") else default
-        n_new = new["seconds"] * 24 if b["asset"].get("story") else default
+    for i, (old, new) in enumerate(zip(a["shots"], b["shots"], strict=True), 1):
+        n_old = (
+            old["seconds"] * 24 if a["asset"].get("story") else [72, 48, 96, 72][i - 1]
+        )
+        n_new = (
+            new["seconds"] * 24 if b["asset"].get("story") else [72, 48, 96, 72][i - 1]
+        )
         same = 0
         for offset in range(min(n_old, n_new)):
             left = first / f"frames/{old_start + offset:04d}.png"
@@ -47,6 +51,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("original", type=Path)
     parser.add_argument("revision", type=Path)
-    parser.add_argument("--shot", type=int, choices=[1, 2, 3, 4], default=3)
+    parser.add_argument("--shot", type=int, choices=range(1, 41), default=3)
     args = parser.parse_args()
     print(f"{verify(args.original, args.revision, args.shot)} identical frames")
