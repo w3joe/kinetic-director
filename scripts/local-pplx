@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Use the user's existing PPLX download on the same GB10. No downloads or service stops.
+set -euo pipefail
+name=kinetic-director-pplx
+root="$HOME/.local/share/perplexity-rpc-server"
+case "${1:-start}" in
+  stop) docker stop "$name"; exit ;;
+  status) curl -fsS --max-time 5 http://127.0.0.1:8197/v1/models; exit ;;
+  start) ;;
+  *) echo "Usage: scripts/local-pplx [start|stop|status]" >&2; exit 2 ;;
+esac
+if docker container inspect "$name" >/dev/null 2>&1; then
+  docker start "$name"
+else
+  shopt -s nullglob
+  matches=("$root"/local-models/models--perplexity-ai--pplx-computer*27b*/snapshots/*/config.json)
+  if (( ${#matches[@]} != 1 )); then
+    echo "Expected one installed Portable PPLX 27B snapshot. Check Local Inference settings." >&2
+    exit 1
+  fi
+  model=$(dirname "${matches[0]}")
+  cache="$root/vllm-docker/vllm-openai-0.34.0/cache"
+  image='vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1'
+  docker image inspect "$image" >/dev/null
+  docker run --pull=never -d --name "$name" --gpus all --shm-size=2g \
+    -p 127.0.0.1:8197:8000 -e HF_HUB_OFFLINE=1 -e VLLM_NO_USAGE_STATS=1 -e OMP_NUM_THREADS=4 \
+    -v "$model:/model:ro" -v "$cache/flashinfer:/root/.cache/flashinfer" -v "$cache/nv:/root/.nv" \
+    --entrypoint vllm "$image" serve /model --served-model-name pplx-27b --host 0.0.0.0 --port 8000 \
+    --max-model-len 32768 --max-num-seqs 1 --max-num-batched-tokens 2048 \
+    --gpu-memory-utilization 0.28 --kv-cache-memory-bytes 3221225472 --enforce-eager \
+    --reasoning-parser qwen3 --tool-call-parser qwen3_coder --enable-auto-tool-choice --language-model-only
+fi
+echo "Waiting for local PPLX. Cold starts can take several minutes."
+for ((i=0; i<240; i++)); do
+  if curl -fs --max-time 3 http://127.0.0.1:8197/health; then
+    echo "Ready at http://127.0.0.1:8197/v1"
+    exit 0
+  fi
+  [[ $(docker inspect -f '{{.State.Running}}' "$name") == true ]] || break
+  sleep 3
+done
+echo "Check docker logs kinetic-director-pplx for startup details." >&2
+exit 1

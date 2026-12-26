@@ -103,3 +103,25 @@ def test_render_failure_preserves_last_good_cut(active_take, monkeypatch):
     assert studio.status(job["id"])["state"] == "failed"
     assert studio.state()["takes"] == [active_take]
     assert studio.locks([2]) == [2]
+
+
+def test_short_revision_moves_timeline_and_protects_other_scenes(active_take):
+    job = studio.start("sample", asset="signal", quality="project")
+    studio.worker(job["id"])
+    first = studio.check()
+    assert first["frames"] == [168, 144, 216, 192]
+    studio.locks([1, 3, 4])
+    revision = studio.start(
+        "revise",
+        note="Lengthen scene two",
+        shot=2,
+        base=first["take"],
+        controls={"seconds": 8, "rim": "#90DFFF"},
+    )
+    assert revision["asset"] == "signal"
+    studio.worker(revision["id"])
+    checks = studio.check()
+    assert checks["frames"] == [168, 192, 216, 192]
+    assert checks["changed"] == [2]
+    assert checks["shots"][1]["rim"] == "#90DFFF"
+    assert studio.start("render", base=checks["take"])["asset"] == "signal"

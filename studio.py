@@ -11,7 +11,17 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from director import BRIEF, HOME, ROOT, defaults, generate, inspect_asset, validate
+from director import (
+    BRIEF,
+    HOME,
+    ROOT,
+    SIGNAL_BRIEF,
+    defaults,
+    frame_counts,
+    generate,
+    inspect_asset,
+    validated,
+)
 from render import read, run, write
 
 STATE = HOME / "state.json"
@@ -98,6 +108,7 @@ def start(
             raise ValueError("A job is already running")
         if action in ("revise", "render"):
             current = latest(db)
+            asset = current["asset"]["name"]
             if base != current["id"]:
                 raise ValueError("Take changed. Reload before editing.")
             if action == "revise":
@@ -164,11 +175,15 @@ def worker(key):
             take = parent
         else:
             stats = None
+            if asset.get("story"):
+                import story
             if action == "sample":
-                designs = defaults()
+                designs = story.defaults() if asset.get("story") else defaults()
             else:
                 progress(
-                    phase="Qwen4 · directing "
+                    phase="Applying controls"
+                    if j["controls"] is not None
+                    else "Qwen4 · directing "
                     + ("shot " + str(j["shot"]) if shots else "four shots")
                 )
                 if j["controls"] is not None:
@@ -176,7 +191,11 @@ def worker(key):
                     designs[j["shot"] - 1] = dict(
                         designs[j["shot"] - 1], **j["controls"]
                     )
-                    designs = validate(designs)
+                    designs = validated(asset, designs)
+                elif asset.get("story"):
+                    designs, stats = story.design(
+                        j["note"], shots, j["shot"] - 1 if shots else None
+                    )
                 else:
                     designs, stats = generate(
                         j["note"], asset, shots, j["shot"] - 1 if shots else None
@@ -219,7 +238,7 @@ def worker(key):
 def check():
     db = state()
     take = latest(db)
-    validate(take["shots"])
+    validated(take["asset"], take["shots"])
     comparisons = []
     if take["base"]:
         old = next(t for t in db["takes"] if t["id"] == take["base"])
@@ -229,6 +248,7 @@ def check():
     return {
         "take": take["id"],
         "changed": comparisons,
+        "frames": frame_counts(take),
         "locks": db["locks"],
         "shots": take["shots"],
         "outputs": take["outputs"],
@@ -272,7 +292,12 @@ if __name__ == "__main__":
             base = latest(state())["id"] if a.action in ("render", "revise") else None
             j = start(
                 a.action,
-                a.note or (BRIEF if a.action in ("create", "sample") else ""),
+                a.note
+                or (
+                    (SIGNAL_BRIEF if a.asset == "signal" else BRIEF)
+                    if a.action in ("create", "sample")
+                    else ""
+                ),
                 a.shot,
                 a.quality,
                 a.asset,

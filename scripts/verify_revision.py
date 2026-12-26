@@ -2,7 +2,6 @@
 
 import argparse
 import hashlib
-import itertools
 import json
 from pathlib import Path
 
@@ -20,20 +19,27 @@ def verify(first, second, changed_shot):
         changed_shot
     ]:
         raise ValueError(f"Expected an edit to shot {changed_shot} only")
-    cuts = [0, 72, 120, 216, 288]
     identical = 0
-    for i, (left, right) in enumerate(itertools.pairwise(cuts), 1):
+    old_start = new_start = 1
+    for i, (old, new, default) in enumerate(
+        zip(a["shots"], b["shots"], [72, 48, 96, 72]), 1
+    ):
+        n_old = old["seconds"] * 24 if a["asset"].get("story") else default
+        n_new = new["seconds"] * 24 if b["asset"].get("story") else default
         same = 0
-        for frame in range(left + 1, right + 1):
-            name = f"frames/{frame:04d}.png"
-            if sha(first / name) == sha(second / name):
+        for offset in range(min(n_old, n_new)):
+            left = first / f"frames/{old_start + offset:04d}.png"
+            right = second / f"frames/{new_start + offset:04d}.png"
+            if sha(left) == sha(right):
                 same += 1
-        print(f"Shot {i}  {same}/{right - left} identical PNGs")
-        if i != changed_shot and same != right - left:
+        print(f"Shot {i}  {same} identical PNGs ({n_old} to {n_new} frames)")
+        if i != changed_shot and same != n_old:
             raise ValueError(f"Unexpected change in shot {i}")
-        if i == changed_shot and same == right - left:
+        if i == changed_shot and same == n_old == n_new:
             raise ValueError("The requested shot did not visually change")
         identical += same
+        old_start += n_old
+        new_start += n_new
     return identical
 
 
@@ -43,4 +49,4 @@ if __name__ == "__main__":
     parser.add_argument("revision", type=Path)
     parser.add_argument("--shot", type=int, choices=[1, 2, 3, 4], default=3)
     args = parser.parse_args()
-    print(f"{verify(args.original, args.revision, args.shot)}/288 identical frames")
+    print(f"{verify(args.original, args.revision, args.shot)} identical frames")

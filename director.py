@@ -89,6 +89,13 @@ def validate(shots):
 def inspect_asset(name="umbra"):
     if not isinstance(name, str) or Path(name).name != name:
         raise ValueError("Use a product filename")
+    if name == "signal":
+        return {
+            "name": name,
+            "story": True,
+            "assembly": False,
+            "parts": ["Observatory", "Transmission", "Alignment", "Response"],
+        }
     if name == "umbra":
         return {
             "name": name,
@@ -211,3 +218,25 @@ Current controls: {json.dumps(old)}
             if attempt:
                 raise
             prompt += f"\nPlease correct this validation failure: {str(exc)[:450]}"
+
+
+SIGNAL_BRIEF = (
+    "Last Signal. A lonely radio observatory sees a flash in the desert sky. "
+    "The console receives five pulses. The dish turns. A second light answers. "
+    "Use a silver moon, midnight blue mountains and amber instrumentation. "
+    "Last 30 seconds with shots of 7, 6, 9 and 8 seconds."
+)
+
+
+def frame_counts(take):
+    if take["asset"].get("story"):
+        return [s["seconds"] * 24 for s in take["shots"]]
+    return list(LENGTHS)
+
+
+def validated(asset, shots):
+    if asset.get("story"):
+        import story
+
+        return story.validate(shots)
+    return validate(shots)

@@ -8,7 +8,7 @@ from director import inspect_asset as describe
 
 mcp = FastMCP(
     "Kinetic",
-    instructions="""You direct an editable 12-second commercial. Inspect the product, decide the mood, camera, light and timing for four shots, then ask the Qwen4 worker to design them. Use job_status before the next action. Review validate_cut, lock approved shots and send shot-specific notes. Never claim a render is complete before job_status reports complete.""",
+    instructions="""Direct editable Blender films. For cinematic shorts use asset signal, a night observatory, a transmission, a dish turning and a celestial reply, each 3-12 seconds at 24fps. For 12-second product films use umbra or a GLB. Inspect the product, decide the mood, camera, light and timing for four shots, then ask the Qwen4 worker to design them. Use job_status before the next action. Review validate_cut, only lock shots the user explicitly approves and send shot-specific notes. Never claim a render is complete before job_status reports complete.""",
 )
 
 
@@ -17,15 +17,21 @@ def inspect_asset(asset: str = "umbra") -> dict:
     """Inspect supported parts and available local, embedded GLBs before planning."""
     return {
         "asset": describe(asset),
-        "available": ["umbra"] + [p.name for p in ASSETS.glob("*.glb")],
-        "frames": [72, 48, 96, 72],
+        "available": ["umbra", "signal"] + [p.name for p in ASSETS.glob("*.glb")],
+        "frames": [168, 144, 216, 192] if asset == "signal" else [72, 48, 96, 72],
         "fps": 24,
     }
 
 
 @mcp.tool()
 def generate_shot(brief: str, asset: str = "umbra", quality: str = "board") -> dict:
-    """Direct four linked shots through local Qwen4. Include visual instructions for each shot. quality: board, preview, project or final. Returns job ID."""
+    """Direct four linked shots through local Qwen4. Set asset=signal for a cinematic observatory short, umbra for the lens. Include visual instructions for each shot. quality: board, preview, project or final. Returns job ID."""
+    if asset == "umbra" and (
+        "observatory" in brief.lower() or "radio telescope" in brief.lower()
+    ):
+        raise ValueError(
+            "The observatory requires asset=signal. Retry without substituting the lens."
+        )
     return studio.start(
         "create", note=brief, asset=asset, quality=quality, origin="MCP"
     )
@@ -53,7 +59,7 @@ def validate_cut() -> dict:
 
 @mcp.tool()
 def render_preview(take: str) -> dict:
-    """Render the approved take's 288 frames. Poll job_status using the returned id."""
+    """Render the approved take at its planned duration. Poll job_status using the returned id."""
     return studio.start("render", base=take, origin="MCP")
 
 

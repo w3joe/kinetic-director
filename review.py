@@ -4,13 +4,15 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import subprocess
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import studio
-from director import ASSETS, BRIEF, HOME, ROOT
+from director import ASSETS, BRIEF, HOME, ROOT, SIGNAL_BRIEF
 from render import binary
 
 DIST = ROOT / "web" / "dist"
@@ -49,7 +51,8 @@ def snapshot():
         **db,
         job=last,
         defaultBrief=BRIEF,
-        assets=["umbra"]
+        shortBrief=SIGNAL_BRIEF,
+        assets=["umbra", "signal"]
         + [f.name for f in ASSETS.glob("*.glb") if f.is_file() and not f.is_symlink()],
         metrics=telemetry(),
     )
@@ -90,11 +93,20 @@ class Server(BaseHTTPRequestHandler):
                 key = args["id"]
                 if studio.status(key)["state"] != "complete":
                     raise ValueError("Export is incomplete")
+                export = HOME / "outputs" / key
+                edits = HOME / "edits"
+                edits.mkdir(exist_ok=True)
+                copy = edits / f"{key}-{uuid.uuid4().hex[:8]}.blend"
+                shutil.copyfile(export / "First-Light.blend", copy)
+                desktop = Path.home() / ".local/share/kinetic-tools/blender"
+                viewer = os.getenv("KINETIC_VIEWER") or (
+                    str(desktop) if desktop.is_file() else binary()
+                )
                 subprocess.Popen(
                     [
-                        binary(),
+                        viewer,
                         "--disable-autoexec",
-                        str(HOME / "outputs" / key / "First-Light.blend"),
+                        str(copy),
                     ],
                     start_new_session=True,
                     stdout=subprocess.DEVNULL,

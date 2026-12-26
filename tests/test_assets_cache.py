@@ -124,3 +124,16 @@ def test_renderer_update_invalidates_cached_images(project, take, monkeypatch):
     stub.write_text("# second")
     _, new_keys = render.prepare(project.home, take, "preview")
     assert set(old_keys).isdisjoint(new_keys)
+
+
+def test_short_cache_is_local_to_retimed_scene(project):
+    import story
+
+    take = {"asset": director.inspect_asset("signal"), "shots": story.defaults()}
+    preview, keys = render.prepare(project.home, take, "preview")
+    assert sum(len(part["frames"]) for part in preview["renders"]) == 720
+    take["shots"][1]["seconds"] = 8
+    board, changed = render.prepare(project.home, take, "board")
+    assert [n for n, (a, b) in enumerate(zip(keys, changed), 1) if a != b] == [2]
+    assert board["lengths"] == [168, 192, 216, 192]
+    assert [block["frames"][0] for block in board["renders"]] == board["board"]

@@ -9,13 +9,16 @@ from pathlib import Path
 
 from PIL import Image, ImageStat
 
-from director import ASSETS, HOME, LENGTHS, ROOT, digest, inspect_asset, validate
+from director import ASSETS, HOME, ROOT, digest, frame_counts, inspect_asset, validated
 from foley import score
 
 BLENDER = ROOT / "blender_scene.py"
 
 
 def binary():
+    native = Path.home() / ".local/share/kinetic-tools/audio/blender-5.3/blender"
+    if native.is_file() and "BLENDER" not in os.environ:
+        return str(native)
     local = Path.home() / ".local/share/kinetic-tools/blender"
     return os.getenv("BLENDER") or shutil.which("blender") or str(local)
 
@@ -31,9 +34,23 @@ def read(path, default=None):
     return json.loads(path.read_text()) if path.exists() else default
 
 
+def scene_script(take):
+    return ROOT / "story_scene.py" if take["asset"].get("story") else BLENDER
+
+
+def soundtrack(folder, take):
+    path = folder / "First-Light.wav"
+    if take["asset"].get("story"):
+        import story
+
+        story.score(path, take["shots"])
+    else:
+        score(path, take["shots"][2]["hold"], take["asset"]["assembly"])
+
+
 def prepare(folder, take, quality):
-    shots = validate(take["shots"])
     asset = take["asset"]
+    shots = validated(asset, take["shots"])
     if inspect_asset(asset["name"]) != asset:
         raise ValueError("Asset changed. Start a fresh take.")
     width, samples = {
@@ -42,22 +59,30 @@ def prepare(folder, take, quality):
         "board": (768, 6),
         "project": (768, 6),
     }[quality]
+    if asset.get("story") and quality != "final":
+        samples = 4
     job = {
         "folder": str(folder),
         "shots": shots,
         "renders": [],
         "engine": os.getenv("KINETIC_ENGINE", "CYCLES"),
     }
-    if asset["name"] != "umbra":
+    job["lengths"] = frame_counts(take)
+    job["board"] = (
+        [round(n * t) for n, t in zip(job["lengths"], (0.65, 0.68, 0.67, 0.80))]
+        if asset.get("story")
+        else [72, 1, 48, 70]
+    )
+    if asset["name"] not in ("umbra", "signal"):
         job["glb"] = str(ASSETS / asset["name"])
-    version = digest(BLENDER.read_text())
+    version = digest(scene_script(take).read_text())
     keys = []
-    for i, (s, n) in enumerate(zip(shots, LENGTHS)):
+    for i, (s, n) in enumerate(zip(shots, job["lengths"])):
         fingerprint = digest([i, s, width, samples, asset, version, job["engine"]])
         cache = HOME / "cache" / fingerprint
         cache.mkdir(parents=True, exist_ok=True)
         keys.append(fingerprint)
-        frames = {"board": [[72, 1, 48, 70][i]], "project": []}.get(
+        frames = {"board": [job["board"][i]], "project": []}.get(
             quality, list(range(1, n + 1))
         )
         job["renders"].append(
@@ -77,9 +102,7 @@ def run(folder, take, quality, progress=lambda **d: None):
     folder.mkdir(parents=True, exist_ok=True)
     job, keys = prepare(folder, take, quality)
     write(folder / "job.json", job)
-    score(
-        folder / "First-Light.wav", take["shots"][2]["hold"], take["asset"]["assembly"]
-    )
+    soundtrack(folder, take)
     total = sum(len(t["frames"]) for t in job["renders"])
     reused = sum(
         (Path(t["directory"]) / f"{i:04}.png").exists()
@@ -98,7 +121,7 @@ def run(folder, take, quality, progress=lambda **d: None):
             "--python-exit-code",
             "1",
             "-P",
-            str(BLENDER),
+            str(scene_script(take)),
             "--",
             str(folder / "job.json"),
         ]
@@ -135,11 +158,14 @@ def run(folder, take, quality, progress=lambda **d: None):
                 )
     report = read(folder / "validation.json")
     centers = [v[2:4] for v in report["projection"]]
-    if max(abs(a - b) for a, b in zip(centers[2], centers[3])) > 0.01:
+    if (
+        not take["asset"].get("story")
+        and max(abs(a - b) for a, b in zip(centers[2], centers[3])) > 0.01
+    ):
         raise ValueError("Mismatched camera centers")
     if quality != "project":
         board = Image.new("RGB", (1536, 864))
-        for i, frame in enumerate([72, 1, 48, 70]):
+        for i, frame in enumerate(job["board"]):
             with Image.open(HOME / "cache" / keys[i] / f"{frame:04}.png") as im:
                 if ImageStat.Stat(im.convert("L")).stddev[0] < 1:
                     raise ValueError(f"Blank frame in shot {i + 1}")
@@ -152,7 +178,7 @@ def run(folder, take, quality, progress=lambda **d: None):
         frames = folder / "frames"
         frames.mkdir(exist_ok=True)
         n = 0
-        for key, length in zip(keys, LENGTHS):
+        for key, length in zip(keys, job["lengths"]):
             for j in range(1, length + 1):
                 n += 1
                 dst = frames / f"{n:04}.png"
@@ -174,11 +200,7 @@ def run(folder, take, quality, progress=lambda **d: None):
 def encode(folder, take):
     frames = folder / "frames"
     if not (folder / "First-Light.wav").exists():
-        score(
-            folder / "First-Light.wav",
-            take["shots"][2]["hold"],
-            take["asset"]["assembly"],
-        )
+        soundtrack(folder, take)
     subprocess.run(
         [
             "ffmpeg",
@@ -198,7 +220,7 @@ def encode(folder, take):
             "-b:a",
             "160k",
             "-t",
-            "12",
+            str(sum(frame_counts(take)) / 24),
             "-c:v",
             "libx264",
             "-threads",

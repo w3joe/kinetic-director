@@ -16,45 +16,27 @@ npm --prefix web run build
 
 The desktop app may inherit a different environment from your terminal. Record the full path to FFmpeg with `command -v ffmpeg` for the MCP setup below.
 
-## Configure Blender 5.1
+## Configure Blender 5.3
 
-If Blender 5.1 is already on your `PATH`, use `export BLENDER="$(command -v blender)"`. You can also set `BLENDER` to an absolute executable path. The launcher must forward arguments such as `-b`, `-P` and `--`.
-
-For ARM64 Ubuntu 24.04, the [community Blender 5.1.0 release](https://github.com/CoconutMacaroon/blender-arm64/releases/tag/v10-5.1) includes a prebuilt archive. Review the release and its [build source](https://github.com/CoconutMacaroon/blender-arm64) before installing. For an independent build, start with the [Blender build instructions](https://developer.blender.org/docs/handbook/building_blender/linux/). Use a build with Cycles and Open Image Denoise.
-
-The following example extracts the community archive into a fresh user-owned directory. It verifies the SHA-256 for this specific archive before extraction.
+Use a Blender build with Cycles, Audaspace, Python and NumPy. On Linux ARM64 we tested [Blender 5.3.0 for the DGX Spark](https://github.com/fmarton1976/blender-dgx-spark/releases/tag/v5.3.0-dgx1) on the GB10. This is an independent community build. Review its release notes and build source before installing. The following Bash commands verify the exact archive and use an isolated directory. The GPU target is SM121.
 
 ```bash
 (
   set -eu
-  mkdir -p "$HOME/.local/share"
-  mkdir "$HOME/.local/share/kinetic-blender-5.1"
-  cd "$HOME/.local/share/kinetic-blender-5.1"
-  curl -fL --retry 3 -o blender-v10.tar.xz \
-    https://github.com/CoconutMacaroon/blender-arm64/releases/download/v10-5.1/blender-v10.tar.xz
-  echo 'f8c41e767bfb8e42c0e3190ec5132c3bae413c568a17664388341c67d543ab1a  blender-v10.tar.xz' | sha256sum -c -
-  tar -xf blender-v10.tar.xz
-  cat cmake-make/launchBlender
-  LD_LIBRARY_PATH="$PWD/cmake-make/libExt" ldd cmake-make/bin/blender
+  install_dir="$HOME/.local/share/kinetic-tools/audio"
+  mkdir -p "$install_dir"
+  cd "$install_dir"
+  test ! -e blender-5.3
+  curl -fL --retry 3 -o blender-5.3.tar.xz \
+    https://github.com/fmarton1976/blender-dgx-spark/releases/download/v5.3.0-dgx1/blender-5.3.0-linux-arm64-cuda-sm121.tar.xz
+  echo '467d4f6002910c9185a3daead916a2b3bbc206f0cda8e411b34756026da9633a  blender-5.3.tar.xz' | sha256sum -c -
+  tar -xf blender-5.3.tar.xz
 )
+export BLENDER="$HOME/.local/share/kinetic-tools/audio/blender-5.3/blender"
+"$BLENDER" -b --factory-startup --python-exit-code 1 --python-expr 'import bpy,numpy; assert bpy.app.build_options.audaspace'
 ```
 
-Resolve any missing libraries using the release's `launchBlender` dependency list and your Ubuntu package manager. The requirements include FFmpeg libraries, OpenEXR, OpenSubdiv, glog, FFTW, spnav, Blosc, yaml-cpp and pugixml. A standalone FFmpeg executable supplies the encoder but may leave Blender's shared library dependencies unresolved.
-
-Create a wrapper so Blender can use the archive's bundled libraries when called by Kinetic. The wrapper forwards all arguments.
-
-```bash
-export BLENDER="$HOME/.local/share/kinetic-blender-5.1/blender"
-cat > "$BLENDER" <<'SH'
-#!/bin/bash
-set -eu
-root="$(dirname "$(realpath "$0")")/cmake-make"
-export LD_LIBRARY_PATH="$root/libExt${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec "$root/bin/blender" "$@"
-SH
-chmod +x "$BLENDER"
-"$BLENDER" --version
-```
+The renderer discovers this path automatically. Set `BLENDER` to override it. A separate interactive installation can be selected with `KINETIC_VIEWER` for the review app’s **Open on workstation** action. Run the review app from the workstation’s desktop session for GUI access. Movie generation and WAV packing run headlessly.
 
 Test the entire render path on a four-frame board. This command creates a sample take and works without model weights.
 
@@ -101,6 +83,18 @@ Install Perplexity using the [official Linux setup guide](https://www.perplexity
 
 Portable runs one built-in local model at a time. The local PPLX 27B orchestrator calls Kinetic over stdio. Kinetic contacts Qwen4 through the separate loopback server. Leave memory headroom for both processes, Blender and the desktop. No inference API key is required for this setup.
 
+### Smaller PPLX memory footprint on GB10
+
+On our shared GB10 the built-in profile failed during startup with a large Qwen4 service running. We ran Portable’s downloaded PPLX 27B weights on that same GB10 using a smaller vLLM configuration and **Local → Custom**. Portable remained the orchestrator. This uses the text model, a 32,768-token context, a 3 GiB KV cache, one sequence and eager execution. Vision and speculative decoding are off. The model files stay on the machine. No cloud inference or third-party API key is involved.
+
+1. Let Portable finish its PPLX 27B download and install its GPU container image. Stop the built-in chat model in Local Inference before starting the separate instance. Keep the installed files. Leave about 40 GiB available for startup on a similar machine.
+2. Review and run `scripts/local-pplx start` from this checkout. It uses Docker with NVIDIA GPU access and the image digest for the tested vLLM 0.34.0 installation. It reads a single PPLX 27B snapshot from the desktop app’s local directory. Those locations can change between app versions. The script never stops other services.
+3. In **Settings → Local inference → Advanced → Custom inference endpoint**, set the base URL to `http://127.0.0.1:8197/v1`, leave the key empty and vision off, and test the connection. Confirm the model reads `pplx-27b`. Select **Local → Custom** in the composer. Check for the local indicator.
+4. Check readiness with `scripts/local-pplx status`. After the session use `scripts/local-pplx stop` to release memory. Start it again before selecting that endpoint next time. Only run one copy of the orchestrator.
+
+### Register Kinetic
+
+
 Open **Settings → MCP servers → Add server → Local (stdio)**. Name the server **Kinetic**. The simplest launch option uses the [included wrapper](../kinetic-mcp). Run the commands below from the checkout, paste the printed absolute path into **Command**, and leave **Arguments** empty.
 
 ```bash
@@ -123,7 +117,13 @@ Only add local MCP servers you trust. [Perplexity's local server instructions](h
 
 ## Direct and verify a take
 
-Send these prompts in order. Wait for each job to complete before the next one. The model may use different creative values between runs.
+For a narrative film, start with this prompt. Use `preview` in place of `board` to generate the moving film immediately.
+
+> Use only the local Kinetic MCP tools. Call generate_shot with asset signal and quality board. Direct LAST SIGNAL, a 30-second science fiction film. A silver moon lights a remote observatory for 7 seconds. Track across a radio console receiving five amber pulses for 6 seconds. Orbit the turning dish for 9 seconds. The sky answers for 8 seconds and the title appears. Tell me the job ID.
+
+The short uses four scenes lasting 3–12 whole seconds each. Lock scenes 1, 3 and 4, then request a longer scene 2 with an ice-blue signal. The timeline and music will adjust to the new length. Release locks before starting a product film.
+
+For the lens demo, send these prompts in order. Wait for each job to complete before the next one. The model may use different creative values between runs.
 
 **1. Establish the look**
 
