@@ -1602,6 +1602,9 @@ def camera():
         aim_z = [tallest * 0.53, tallest * 0.734, (shortest + tallest) * 0.436][size]
         width = max(tallest * [3.29, 1.96, 0.87][size], 2.22 if len(actors) > 1 else 0)
         width = max(width, (tallest - aim_z + 0.105) * 5.1)
+        if spec.get("art") and size == 2 and len(actors) == 1:
+            width = tallest * 0.64
+            aim_z = tallest * 0.856
         offset = 0
     placement = spec.get("placement")
     if placement and subject != "none":
@@ -1691,10 +1694,18 @@ def make_set():
                 key(
                     ocean,
                     "location",
-                    (t * 0.055 * length / 24, t * 0.035 * length / 24, -0.13),
+                    (
+                        t * 0.055 * length / 24 * spec.get("art", {}).get("wind", 1),
+                        t * 0.035 * length / 24 * spec.get("art", {}).get("wind", 1),
+                        -0.13,
+                    ),
                     t,
                 )
-    if not spec.get("world", {}).get("interior"):
+    if spec.get("art") and place == "forest":
+        import atelier
+
+        atelier.grove(scene, spec)
+    elif not spec.get("world", {}).get("interior"):
         link(place.title(), instance("set", place))
     if spec.get("world"):
         world_scene.build(scene, spec, job)
@@ -1708,6 +1719,10 @@ def make_set():
     if spec.get("title"):
         print_on_lens(spec["title"])
     cinema_scene.build(scene, spec, job)
+    if spec.get("art"):
+        import atelier
+
+        atelier.finish(scene, spec)
 
 
 setup(master, sum(lengths))
@@ -1769,8 +1784,10 @@ for render in job["renders"]:
     sc.render.resolution_x = render["width"]
     sc.render.resolution_y = render["width"] * 9 // 16
     sc.cycles.samples = render["samples"]
-    sc.render.use_persistent_data = True
+    sc.render.use_persistent_data = not job.get("art_version")
     cinema_scene.check(sc, job, render)
+    if job.get("art_version"):
+        continue
     for frame_number in render["frames"]:
         dst = Path(render["directory"]) / f"{frame_number:04d}.png"
         if dst.exists():

@@ -40,7 +40,16 @@ def compile_plan(take, parent=None, edit=None):
     shots = deepcopy(take["shots"])
     data = world.plan(shots, treatment, note)
     cast.plan(shots, treatment, note)
-    cinema.plan(shots, treatment, note, take.get("style", "original"))
+    cinema.plan(
+        shots,
+        treatment,
+        note,
+        "natural" if take.get("direction") else take.get("style", "original"),
+    )
+    if take.get("direction"):
+        import art
+
+        art.compile_art(shots, take["direction"], data)
     records = []
     prior = (parent or {}).get("production", {}).get("timeline", [])
     for i, shot in enumerate(shots):
@@ -48,14 +57,16 @@ def compile_plan(take, parent=None, edit=None):
         people = treatment.get("cast", [])
         who = {"lead": 0, "partner": 1, "narrator": 2}[speaker]
         voice = people[who].get("voice") if who < len(people) else None
-        entry = {k: shot[k] for k in ("world", "performance", "cinema") if k in shot}
+        entry = {
+            k: shot[k] for k in ("world", "performance", "cinema", "art") if k in shot
+        }
         entry["voice"] = voice or ["af_heart", "am_michael", "bm_george"][who]
         # A one-shot revision must not silently re-dress neighbouring sets.
         if edit is not None and i != edit and i < len(prior):
             entry = deepcopy(prior[i])
         records.append(entry)
     return {
-        "version": 2,
+        "version": 3 if take.get("direction") else 2,
         **({"research": take["research"]} if take.get("research") else {}),
         "brief": note,
         "treatment": treatment,

@@ -4,6 +4,10 @@ Give Kinetic a premise and a running time. It plans a storyboard, renders a stil
 
 [The Last Beacon · 3 min](docs/media/The-Last-Beacon.mp4) · [Storyboard PDF](docs/media/Beacon-Storyboard.pdf) · [Last Signal · 30s](docs/media/Last-Signal-1080p.mp4) · [First Light · 12s](docs/media/First-Light-1080p.mp4) · [One-page brief](docs/Kinetic.pdf) · [Setup](docs/portable.md)
 
+## Art direction from references
+
+Open **New film → Story → Art direction** for a visual brief, local studies and optional public reference search. Compare two proposals or edit individual parameters across characters, materials, props, lighting and camera. [Guide and project format](docs/art-direction.md) · [Dawn study](examples/mail-day.json) · [Ink study](examples/mail-ink.json) · [Four bowls](examples/porcelain.json)
+
 ## Research and direct a film
 
 [Research in Portable Computer](docs/development.md) · [Worlds and props](docs/world.md) · [Acting and capture](docs/cast.md) · [Cameras and inspection](docs/cinema.md)
@@ -20,7 +24,7 @@ These are 512 × 288 drafts at 24 rendered frames per second. Each began with [a
 
 ## Start with a story
 
-**New film → Story → Write story** turns a seed into editable prose. Leave the brief empty to let Kinetic invent a premise. Use **Plan storyboard** directly when you already have a brief. New stories start in **Auto**, which selects a preview look for the idea. You can also choose one explicitly. The story editor is independent of the five built-in looks.
+**New film → Story → Write story** turns a seed into editable prose. Leave the brief empty to let Kinetic invent a premise. Use **Plan storyboard** directly when you already have a brief. Custom directions use continuous controls. The legacy preview menu retains Auto and the five earlier looks for compatibility.
 
 Kinetic writes the story before considering the available 3D models. The storyboard includes the original treatment, continuity notes and intended sound and visuals. Inspect the limitations under each shot, change the staging, or download the story and current shot list. See [the research and directing guidelines](docs/story-craft.md).
 

@@ -33,11 +33,24 @@ export type Direction = {
   sound?: string
 }
 type Setup = {
-  world: { name: string; weather: string; props: { id: string; state: string }[] }
+  world: {
+    name: string
+    weather: string
+    props: { id: string; uid?: string; support?: string; state: string }[]
+  }
   cinema: Camera
   voice: string
 }
 type Inspection = {
+  performance?: { device: string; seconds_per_frame: number; peak_rss_kib: number }
+  comparisons?: {
+    subject: string
+    difference: Record<string, number>
+    palette: string[]
+    reference_palette: string[]
+  }[]
+  contacts?: { uid: string; frame: number; distance_m: Record<string, number> }[]
+  instances?: Record<string, [number, number, boolean]>[]
   issues: string[]
   corrections: string[]
   metrics: { median?: number; contrast?: number }
@@ -285,7 +298,14 @@ export function Production({
               />
             </label>
             <p>
-              {setup?.world.props.map((p) => p.id + (p.state === 'intact' ? '' : ' · ' + p.state)).join(', ')}
+              {setup?.world.props
+                .map(
+                  (p) =>
+                    (p.uid ? p.uid + ' (' + p.id + ')' : p.id) +
+                    (p.support ? ' on ' + p.support : '') +
+                    (p.state === 'intact' ? '' : ' · ' + p.state),
+                )
+                .join(', ')}
             </p>
             {book && (
               <>
@@ -401,6 +421,59 @@ export function Production({
                   Median {report.metrics.median} / 255 · Contrast {report.metrics.contrast}
                 </p>
               )}
+              {report.performance && (
+                <p>
+                  {report.performance.device} · {report.performance.seconds_per_frame.toFixed(2)} s/frame ·{' '}
+                  {(report.performance.peak_rss_kib / 1048576).toFixed(2)} GiB peak process RSS
+                </p>
+              )}
+              {report.instances?.length ? (
+                <details>
+                  <summary>Staging and grip checks</summary>
+                  {report.instances.map((frame, i) => (
+                    <p key={i}>
+                      {['Opening', 'Middle', 'End'][i]} ·{' '}
+                      {Object.entries(frame)
+                        .filter(([, p]) => p[2])
+                        .map(([name]) => name)
+                        .join(', ') || 'No tracked objects in frame'}
+                    </p>
+                  ))}
+                  {report.contacts?.map((v, i) => (
+                    <p key={i}>
+                      {v.uid} · frame {v.frame} ·{' '}
+                      {Object.entries(v.distance_m)
+                        .map(([role, d]) => role + ' ' + (1000 * d).toFixed(1) + ' mm')
+                        .join(' / ')}
+                    </p>
+                  ))}
+                </details>
+              ) : null}
+              {report.comparisons?.map((v, i) => (
+                <details key={i}>
+                  <summary>
+                    Study {i + 1} · {v.subject}
+                  </summary>
+                  {['Study', 'Render'].map((name, j) => (
+                    <p key={name}>
+                      {name}{' '}
+                      {(j ? v.palette : v.reference_palette).map((colour, k) => (
+                        <span
+                          key={k}
+                          title={colour}
+                          style={{ display: 'inline-block', width: 16, height: 14, background: colour }}
+                        />
+                      ))}
+                    </p>
+                  ))}
+                  <p>Render minus reference</p>
+                  {Object.entries(v.difference).map(([field, n]) => (
+                    <p key={field}>
+                      {field.replaceAll('_', ' ')} · {n}
+                    </p>
+                  ))}
+                </details>
+              ))}
               {report.corrections.map((v, i) => (
                 <p className="corrected" key={i}>
                   {v}

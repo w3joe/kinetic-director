@@ -1,0 +1,161 @@
+{
+  "brief": "An empty ceramics studio. Exactly four distinct blue porcelain bowls rest on one oak table beside the window. Chalk edges, subtle polygon planes, harbour blue, amber sun, cool shadows. No people.",
+  "shots": [
+    {
+      "set_design": "Unfurnished workshop @kiln, oak table below a window.",
+      "emotion": "calm",
+      "speaker": "partner",
+      "dialogue": "",
+      "camera_overrides": {
+        "focus": "follow",
+        "viewpoint": "high"
+      },
+      "beat": "A table beside a window.",
+      "chapter": "Morning",
+      "seconds": 4,
+      "location": "studio",
+      "subject": "none",
+      "performer": "partner",
+      "gesture": "rest",
+      "action": "idle",
+      "time": "dawn",
+      "move": "dolly",
+      "framing": "close",
+      "lens": 52,
+      "angle": 14,
+      "power": 1.2,
+      "rim": "#ff985c",
+      "key": "#ffd9b2",
+      "backdrop": "#435c60",
+      "title": "",
+      "placement": "center",
+      "timing": "even",
+      "sound": "ambience"
+    },
+    {
+      "set_design": "Unfurnished workshop @kiln, oak table below a window.",
+      "emotion": "calm",
+      "speaker": "partner",
+      "dialogue": "",
+      "camera_overrides": {
+        "focus": "follow",
+        "viewpoint": "high"
+      },
+      "beat": "Light falls on mist, the pale porcelain bowl.",
+      "chapter": "Morning",
+      "seconds": 4,
+      "location": "studio",
+      "subject": "none",
+      "performer": "partner",
+      "gesture": "rest",
+      "action": "idle",
+      "time": "dawn",
+      "move": "dolly",
+      "framing": "medium",
+      "lens": 52,
+      "angle": 14,
+      "power": 1.2,
+      "rim": "#ff985c",
+      "key": "#ffd9b2",
+      "backdrop": "#435c60",
+      "title": "",
+      "placement": "center",
+      "timing": "even",
+      "sound": "ambience"
+    }
+  ],
+  "treatment": {
+    "story": "An empty workshop in morning light. Four blue ceramic bowls sit on a wooden table by a window.",
+    "throughline": "Morning light reveals the glaze.",
+    "continuity": "Four glazes, two rows, unchanged between shots.",
+    "visual": "An unfurnished workshop with a window and an oak table.",
+    "sound": "Quiet room.",
+    "cast": [],
+    "title": "Porcelain",
+    "look": "natural"
+  },
+  "style": "natural",
+  "direction": {
+    "values": {
+      "head_width": 0.96,
+      "eye_size": 1.0,
+      "jaw": 0.55,
+      "hair_length": 0.36,
+      "expression": 1.0,
+      "gesture_speed": 1.0,
+      "fabric_scale": 1.0,
+      "wear": 0.22,
+      "roughness": 0.25,
+      "graphic": 0.36,
+      "outline": 0.41,
+      "faceting": 0.16,
+      "foliage": 0.62,
+      "haze": 0.21,
+      "extras": 0.0,
+      "light_angle": -57.0,
+      "rim_strength": 1.32,
+      "softness": 0.7,
+      "fill": 0.35,
+      "aperture": 4.7,
+      "saturation": 1.04,
+      "contrast": 0.12,
+      "warmth": 0.0,
+      "exposure": 0.0
+    },
+    "palette": [
+      "#ffe4b3",
+      "#ffce99",
+      "#537282",
+      "#659988"
+    ],
+    "version": 1,
+    "title": "Harbour Blue Still Life",
+    "brief": "An empty ceramics studio. Exactly four distinct blue porcelain bowls rest on one oak table beside the window. Chalk edges, subtle polygon planes, harbour blue, amber sun, cool shadows. No people.",
+    "reason": "Brief specifies four blue porcelain bowls on oak table beside window with amber sun and cool shadows. Chalk edges and subtle polygon planes indicate faceting. No people, no clutter. Static composition emphasizing stillness and natural light interaction between harbour blue and amber tones.",
+    "shots": {
+      "2": {
+        "values": {
+          "warmth": 0.25,
+          "exposure": 0.28
+        }
+      }
+    },
+    "actors": {},
+    "objects": [
+      {
+        "uid": "table",
+        "asset": "desk",
+        "relation": "under_window"
+      },
+      {
+        "uid": "lake",
+        "asset": "bowl",
+        "relation": "on",
+        "target": "table",
+        "colour": "#264264"
+      },
+      {
+        "uid": "mist",
+        "asset": "bowl",
+        "relation": "on",
+        "target": "table",
+        "colour": "#7cb6c1"
+      },
+      {
+        "uid": "sea",
+        "asset": "bowl",
+        "relation": "on",
+        "target": "table",
+        "colour": "#4478ae"
+      },
+      {
+        "uid": "river",
+        "asset": "bowl",
+        "relation": "on",
+        "target": "table",
+        "colour": "#294c70"
+      }
+    ],
+    "warnings": []
+  }
+}

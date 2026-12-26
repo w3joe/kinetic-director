@@ -1,0 +1,189 @@
+{
+  "brief": "A recruit and his sergeant in a forest clearing in the morning.",
+  "shots": [
+    {
+      "set_design": "A quiet forest clearing @camp after the rain.",
+      "emotion": "calm",
+      "speaker": "partner",
+      "dialogue": "",
+      "beat": "Rahim holds the letter while Jun waits.",
+      "chapter": "Mail call",
+      "seconds": 4,
+      "location": "forest",
+      "subject": "pair",
+      "performer": "partner",
+      "gesture": "rest",
+      "action": "idle",
+      "time": "dawn",
+      "move": "track",
+      "framing": "wide",
+      "lens": 39,
+      "angle": 16,
+      "power": 1.2,
+      "rim": "#ff985c",
+      "key": "#ffd9b2",
+      "backdrop": "#435c60",
+      "title": "",
+      "placement": "center",
+      "timing": "even",
+      "sound": "ambience"
+    },
+    {
+      "set_design": "A quiet forest clearing @camp after the rain.",
+      "emotion": "calm",
+      "speaker": "partner",
+      "dialogue": "Jun. Almost missed the post.",
+      "beat": "Rahim hands the letter to Jun.",
+      "chapter": "Mail call",
+      "seconds": 4,
+      "location": "forest",
+      "subject": "pair",
+      "performer": "partner",
+      "gesture": "rest",
+      "action": "idle",
+      "time": "dawn",
+      "move": "dolly",
+      "framing": "close",
+      "lens": 58,
+      "angle": -5,
+      "power": 1.2,
+      "rim": "#ff985c",
+      "key": "#ffd9b2",
+      "backdrop": "#435c60",
+      "title": "",
+      "placement": "center",
+      "timing": "even",
+      "sound": "ambience"
+    },
+    {
+      "set_design": "A quiet forest clearing @camp after the rain.",
+      "emotion": "doubt",
+      "speaker": "lead",
+      "dialogue": "Sergeant... this is your handwriting.",
+      "beat": "Jun reads the letter and looks down.",
+      "chapter": "Mail call",
+      "seconds": 4,
+      "location": "forest",
+      "subject": "lead",
+      "performer": "lead",
+      "gesture": "rest",
+      "action": "idle",
+      "time": "dawn",
+      "move": "dolly",
+      "framing": "close",
+      "lens": 68,
+      "angle": 12,
+      "power": 1.2,
+      "rim": "#ff985c",
+      "key": "#ffd9b2",
+      "backdrop": "#435c60",
+      "title": "",
+      "placement": "center",
+      "timing": "even",
+      "sound": "ambience"
+    }
+  ],
+  "treatment": {
+    "story": "At field camp, a young recruit receives a letter in a familiar hand. His sergeant has noticed he was the only one without mail.",
+    "throughline": "An unexpected kindness makes Jun feel less alone.",
+    "continuity": "Olive field shirts, backpacks. Rahim wears a cap. A single letter.",
+    "visual": "Soft mist at sunrise, two soldiers stand in an open clearing.",
+    "sound": "Morning birds and quiet voices.",
+    "cast": [
+      {
+        "name": "Jun",
+        "voice": "am_puck",
+        "height": 1.71,
+        "hair": "short",
+        "costume": "#657250",
+        "hair_color": "#221d1a",
+        "skin": "#dc996a"
+      },
+      {
+        "name": "Rahim",
+        "voice": "am_michael",
+        "height": 1.79,
+        "hair": "short",
+        "costume": "#657250",
+        "hair_color": "#221d1a",
+        "skin": "#ac6748"
+      }
+    ],
+    "title": "Mail call · Dawn",
+    "look": "natural"
+  },
+  "style": "natural",
+  "direction": {
+    "values": {
+      "head_width": 0.99,
+      "eye_size": 1.0,
+      "jaw": 0.55,
+      "hair_length": 0.14,
+      "expression": 1.0,
+      "gesture_speed": 1.0,
+      "fabric_scale": 1.0,
+      "wear": 0.22,
+      "roughness": 0.62,
+      "graphic": 0.0,
+      "outline": 0.02,
+      "faceting": 0.12,
+      "foliage": 0.7,
+      "haze": 0.34,
+      "extras": 0.0,
+      "light_angle": -47.0,
+      "rim_strength": 2.15,
+      "softness": 0.7,
+      "fill": 0.35,
+      "aperture": 2.4,
+      "saturation": 1.04,
+      "contrast": 0.1,
+      "warmth": 0.0,
+      "exposure": -0.1
+    },
+    "palette": [
+      "#ffe2be",
+      "#ffc085",
+      "#234551",
+      "#809958"
+    ],
+    "version": 1,
+    "title": "Sun after rain",
+    "brief": "Sun after rain in a tropical clearing. Softly sculpted faces and canvas packs with pixel patterns.",
+    "reason": "Warm side light, cool haze and swept hair.",
+    "actors": {
+      "lead": {
+        "pack": true,
+        "cap": false,
+        "pattern": 0.82,
+        "cut": "shirt",
+        "shape": {
+          "values": {
+            "jaw": 0.31,
+            "eye_size": 1.08
+          }
+        }
+      },
+      "partner": {
+        "pack": true,
+        "cap": true,
+        "pattern": 0.82,
+        "cut": "shirt",
+        "shape": {
+          "values": {
+            "jaw": 0.83,
+            "eye_size": 0.92
+          }
+        }
+      }
+    },
+    "objects": [
+      {
+        "uid": "shelter",
+        "asset": "tent",
+        "count": 2
+      }
+    ],
+    "warnings": [],
+    "clay": false
+  }
+}

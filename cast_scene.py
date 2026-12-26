@@ -268,7 +268,12 @@ class Rig:
         self.brows = []
         self.last = {}
         self.outfit()
-        self.face()
+        if cue.get("art"):
+            import portrait
+
+            portrait.build(self)
+        else:
+            self.face()
 
     def attach(self, name, data=None, bone=None, loc=ZERO):
         ob = bpy.data.objects.new(name, data)
@@ -416,31 +421,36 @@ class Rig:
             )
         jacket.emit("Wardrobe • " + cut, "chest")
         for s, side in SIDES:
-            Shapes(self).loft(
-                [
-                    (-0.181, 0.024, 0.025),
-                    (-0.157, 0.031, 0.033),
-                    (-0.074, 0.037, 0.039),
-                    (-0.018, 0.042, 0.044),
-                    (0.012, 0.041, 0.041),
-                    (0.036, 0.027, 0.029),
-                    (0.042, 0.009, 0.011),
-                ],
-                coat,
-            ).emit("Tailored sleeve", "sleeve" + side)
-            Shapes(self).loft(
-                [
-                    (-0.144, 0.024, 0.024),
-                    (-0.115, 0.023, 0.025),
-                    (-0.062, 0.029, 0.032),
-                    (-0.022, 0.033, 0.034),
-                    (0.007, 0.029, 0.03),
-                    (0.024, 0.016, 0.017),
-                ],
-                coat,
-            ).loft([(-0.144, 0.026, 0.027), (-0.124, 0.026, 0.026)], contrast).emit(
-                "Cuff", "forearm" + side
-            )
+            if self.cue.get("art"):
+                import portrait
+
+                portrait.sleeve(self, s, side, coat)
+            else:
+                Shapes(self).loft(
+                    [
+                        (-0.181, 0.024, 0.025),
+                        (-0.157, 0.031, 0.033),
+                        (-0.074, 0.037, 0.039),
+                        (-0.018, 0.042, 0.044),
+                        (0.012, 0.041, 0.041),
+                        (0.036, 0.027, 0.029),
+                        (0.042, 0.009, 0.011),
+                    ],
+                    coat,
+                ).emit("Tailored sleeve", "sleeve" + side)
+                Shapes(self).loft(
+                    [
+                        (-0.144, 0.024, 0.024),
+                        (-0.115, 0.023, 0.025),
+                        (-0.062, 0.029, 0.032),
+                        (-0.022, 0.033, 0.034),
+                        (0.007, 0.029, 0.03),
+                        (0.024, 0.016, 0.017),
+                    ],
+                    coat,
+                ).loft([(-0.144, 0.026, 0.027), (-0.124, 0.026, 0.026)], contrast).emit(
+                    "Cuff", "forearm" + side
+                )
             hand = Shapes(self).oval((0, 0, -0.024), (0.022, 0.018, 0.034), skin)
             hand.oval((0, 0, 0), (0.018, 0.016, 0.02), skin)
             hand.line(
@@ -725,6 +735,10 @@ class Rig:
             "calm": (0.0, 0.13, 0.17, 0.84),
         }.get(emotion, (0, 0, 0.065, 1))
         intensity = 0.55 + 0.45 * sin(pi * u)
+        if hasattr(self, "cheeks"):
+            intensity *= self.cue["art"]["expression"]
+            self.cheeks.value = smile * intensity
+            self.cheeks.keyframe_insert("value", frame=frame)
         for s, brow in self.brows:
             brow.location.z = 0.105 + intensity * (
                 lift + (0.005 * s if emotion == "doubt" else 0)
@@ -736,7 +750,16 @@ class Rig:
             corner.rotation_euler.y = -s * smile * intensity
             corner.keyframe_insert("rotation_euler", index=1, frame=frame)
         for s, eye, base in self.eyes:
-            eye.location.x = base[0] + 0.002 * sin(self.phase + tau * t)
+            if hasattr(self, "pupils"):
+                pupil = self.pupils[s]
+                scan = sin(self.phase + tau * t)
+                pupil.location.x = 0.001 * scan
+                if self.cue.get("gaze") == "prop":
+                    pupil.location.x += 0.003 * self.cue["grip_side"] + 0.0015 * scan
+                    pupil.location.z = -0.0009 * (1 + sin(pi * u))
+                pupil.keyframe_insert("location", frame=frame)
+            else:
+                eye.location.x = base[0] + 0.002 * sin(self.phase + tau * t)
             eye.scale.z = wide
             eye.keyframe_insert("location", index=0, frame=frame)
         if frame == 1:
@@ -775,6 +798,20 @@ class Rig:
                     )
                 else:
                     level = 0
+                if hasattr(self, "jaw"):
+                    cues = shot.get("_visemes", [])
+                    cue = cues[f] if speaking and f < len(cues) else "B"
+                    level *= {
+                        "A": 0.06,
+                        "E": 0.58,
+                        "F": 0.53,
+                        "G": 0.19,
+                        "H": 0.24,
+                    }.get(cue, 1)
+                    self.lips.scale.x = {"F": 0.48, "E": 0.67, "C": 1.17}.get(cue, 1)
+                    self.lips.keyframe_insert("scale", index=0, frame=f + 1)
+                    self.jaw.value = level
+                    self.jaw.keyframe_insert("value", frame=f + 1)
                 self.lips.scale.z = (
                     0.36
                     + 2.22 * level
@@ -837,6 +874,8 @@ def prop_mesh(rig, kind):
             )
         prop.oval((0.012, -0.004, 0.075), (0.01, 0.007, 0.01), GOLD)
     ob = prop.emit("Hand prop • " + kind)
+    if rig.cue.get("prop_id"):
+        ob["Kinetic instance"] = rig.cue["prop_id"]
     ob.scale = (rig.height,) * 3
     return ob
 
@@ -901,7 +940,11 @@ def animate(rig, shot, width, pair, side, partner, prop):
     )
     orientation = Quaternion((0, 0, 1), yaw)
     rig.obj.rotation_euler.z = yaw
-    hand_sign = -side if pair else facing
+    hand_sign = cue.get("grip_side", -side if pair else facing)
+    if cue.get("prop_id"):
+        suffix = dict(SIDES)[hand_sign]
+        marker = rig.attach("Grip", None, "hand" + suffix, cue["grip_point"])
+        marker["Grip"] = cue["prop_id"]
     center = Vector((-0.46 * side if pair else 0, 0, 0))
     distance = min(width * 0.34, 0.46 if focus else 2.5 if pair else 3.2) if walk else 0
     stride = 0.62 if run else 0.49
@@ -942,8 +985,11 @@ def animate(rig, shot, width, pair, side, partner, prop):
         rhythm = (
             tau * max(1, round(shot["seconds"] * (1.45 if cue["quick"] else 0.69))) * u
         )
-        attack = ease((u - 0.11) / 0.32)
-        release = ease((u - 0.63) / 0.32)
+        speed = cue.get("art", {}).get("gesture_speed", 1)
+        if exchange:
+            speed = shot.get("art", {}).get("gesture_speed", 1)
+        attack = ease((u - 0.43) * speed / 0.32 + 1)
+        release = ease((u - 0.63) * speed / 0.32)
         accent = attack - release
         breath = sin(tau * seconds / 3.56 + rig.phase)
         wave = tau * cycles * u
@@ -980,6 +1026,9 @@ def animate(rig, shot, width, pair, side, partner, prop):
             glance += 0.65 * side * ease((u - 0.4) / 0.45)
         if front and pair and gesture == "conduct":
             glance += side * 0.38 * accent
+        if cue.get("gaze") == "prop":
+            pitch += 0.21 + 0.085 * accent
+            glance += hand_sign * 0.105
         head_rot = (
             torso
             @ Quaternion((0, 0, 1), glance + 0.033 * shift)
@@ -1030,8 +1079,20 @@ def animate(rig, shot, width, pair, side, partner, prop):
             if seated:
                 wrist = Vector((s * 0.119, -0.193, 0.377))
             pole = (s * 0.49, 0.19, -1)
+            if gesture == "sleeve":
+                goal = Vector(
+                    (-0.09 * hand_sign, -0.174, 0.58 if s == hand_sign else 0.66)
+                )
+                if s == hand_sign:
+                    goal.z += accent * 0.04
+                wrist = wrist.lerp(goal, accent)
+                shoulder.z += 0.018 * accent
             if s == hand_sign:
-                if cue["prop"]:
+                if cue.get("gaze") == "prop" and not exchange:
+                    wrist = Vector((s * 0.061, -0.218, 0.666 + 0.03 * accent))
+                elif exchange and cue.get("art") and cue["exchange"] == "take":
+                    wrist = Vector((s * 0.061, -0.218, 0.666))
+                elif cue["prop"]:
                     wrist = Vector((s * 0.067, -0.211, 0.569 + 0.066 * accent))
                 if exchange:
                     if cue["exchange"] == "take":
@@ -1130,7 +1191,9 @@ def animate(rig, shot, width, pair, side, partner, prop):
                     u <= 0.52 if cue["exchange"] == "give" else u > 0.52
                 )
                 if active:
-                    hold = wrist + hand @ Vector((0, -0.006, -0.05))
+                    hold = wrist + hand @ Vector(
+                        cue.get("grip_point", (0, -0.006, -0.05))
+                    )
                     key(prop, "location", world + orientation @ hold * h, frame)
                     key(
                         prop,

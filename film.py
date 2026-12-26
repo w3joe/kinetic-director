@@ -914,7 +914,7 @@ def _staging(shot, cast):
     return shot
 
 
-def _plan(note, count, seconds, style, stats, draft=None, packet=None):
+def _plan(note, count, seconds, style, stats, draft=None, packet=None, direction=None):
     n = (count + 3) // 4
     sizes = [count // n + int(i < count % n) for i in range(n)]
     properties = _schema(Chapter)
@@ -922,6 +922,8 @@ def _plan(note, count, seconds, style, stats, draft=None, packet=None):
     properties = {"event": properties["event"], **properties}
     properties["chapter"]["minLength"] = 3
     looks = list(craft.LOOKS) if style == "auto" else [style]
+    if direction:
+        looks = ["natural"]
     narrative = _schema(Treatment)
     if draft:
         narrative.pop("story")
@@ -973,8 +975,26 @@ def _plan(note, count, seconds, style, stats, draft=None, packet=None):
         "Write a specific short title or an empty string if requested. "
         "Each chapter needs a distinct short heading and one concrete event. "
         + craft.STORY
-        + craft.LOOK_GUIDE
-        + f"Available preview looks: {looks}. "
+        + (
+            (
+                "Custom direction. The look field is only the underlying renderer. Design all assets and staging from "
+                + json.dumps(
+                    {
+                        k: direction.get(k)
+                        for k in (
+                            "brief",
+                            "reason",
+                            "actors",
+                            "objects",
+                            "palette",
+                            "values",
+                        )
+                    }
+                )
+            )
+            if direction
+            else craft.LOOK_GUIDE + f"Available preview looks: {looks}. "
+        )
         + "\nBrief: "
         + note
     )
@@ -988,7 +1008,7 @@ def _plan(note, count, seconds, style, stats, draft=None, packet=None):
     return treatment, chapters, sizes
 
 
-def develop(note, seconds=180, style="auto", draft=None, packet=None):
+def develop(note, seconds=180, style="auto", draft=None, packet=None, direction=None):
     """Write the story before considering any limits of the 3D library."""
     if not isinstance(note, str) or not note.strip() or len(note) > 4000:
         raise ValueError("Provide a brief of 1 to 4000 characters")
@@ -1001,7 +1021,14 @@ def develop(note, seconds=180, style="auto", draft=None, packet=None):
     count = _count(seconds, note)
     stats = {"model": director.MODEL, "seconds": 0, "tokens": 0, "calls": 0}
     treatment, chapters, sizes = _plan(
-        note, count, seconds, style, stats, draft, packet
+        note,
+        count,
+        seconds,
+        style,
+        stats,
+        draft,
+        packet,
+        **({"direction": direction} if direction else {}),
     )
     return {
         "treatment": treatment,
@@ -1078,6 +1105,7 @@ def design(
     treatment=None,
     draft=None,
     packet=None,
+    direction=None,
 ):
     """Plan a new film, or revise one zero-based shot and preserve every other shot."""
     if not isinstance(note, str) or not note.strip() or len(note) > 4000:
@@ -1147,7 +1175,14 @@ def design(
     count = _count(seconds, note)
     if progress:
         progress(phase="Qwen4 · writing the story and planning its look")
-    plan = develop(note, seconds, style, draft, packet)
+    plan = develop(
+        note,
+        seconds,
+        style,
+        draft,
+        packet,
+        **({"direction": direction} if direction else {}),
+    )
     treatment, chapters, sizes = plan["treatment"], plan["chapters"], plan["sizes"]
     stats = plan["stats"]
     stats["treatment"] = treatment

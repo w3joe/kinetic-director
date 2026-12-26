@@ -127,7 +127,9 @@ After the job finishes, open the storyboard in the review app. Click a shot to c
 
 Use `write_story` to create a treatment and chapter outline without changing the current take. Pass the approved prose to `plan_storyboard` in its optional `draft` field. The planner preserves that text and stages it using the available models. If you skip writing separately, the planner develops the story automatically. Check `treatment` and the shots’ `stand_in` notes using `validate_cut`. See [Story direction](story-craft.md).
 
-To direct a particular look, pass `style` to `plan_storyboard` or `generate_shot` with the Story asset. Auto selects a look for each new Story by default. Concrete choices are `original`, `natural`, `noir`, `neon` and `paper`. To keep an existing plan and change its look, request `restyle_storyboard` with the current take ID and a different style. All shots must be unlocked. This creates another storyboard for review. It does not generate new shot descriptions.
+For a new visual direction, use [Art direction from references](art-direction.md). Ask Portable to suggest visual research topics, then select local or public studies. Specify the desired features of each reference. Ask it to call `design_visuals` and pass the chosen `direction` to `plan_storyboard`. On an existing developed Story, `apply_visuals` creates a new board. These controls cover actors, background, objects, atmosphere and camera.
+
+For a legacy preview look, pass `style` to `plan_storyboard` or `generate_shot` with the Story asset. Auto selects a look for each new Story by default. Concrete choices are `original`, `natural`, `noir`, `neon` and `paper`. To keep an existing plan and change its look, request `restyle_storyboard` with the current take ID and a different style. All shots must be unlocked. This creates another storyboard for review. It does not generate new shot descriptions.
 
 For the optional **Observatory** mode, use this four-scene prompt. Use `preview` in place of `board` to generate the moving film immediately.
 

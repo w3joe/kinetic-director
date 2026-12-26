@@ -84,7 +84,86 @@ def furniture(data, seed):
     broken = data["state"] == "broken"
     g = Batch(seed)
     box, disc, rng = g.box, g.disc, g.rng
-    if asset in ("bench", "chair", "desk"):
+    if asset in ("bowl", "bottle", "vase"):
+        profile = {
+            "bowl": [
+                (0.051, 0),
+                (0.055, 0.009),
+                (0.079, 0.026),
+                (0.102, 0.057),
+                (0.115, 0.107),
+                (0.113, 0.112),
+                (0.108, 0.112),
+                (0.098, 0.065),
+                (0.077, 0.033),
+                (0.05, 0.016),
+                (0.001, 0.016),
+            ],
+            "vase": [
+                (0.072, 0),
+                (0.115, 0.14),
+                (0.11, 0.22),
+                (0.04, 0.31),
+                (0.04, 0.39),
+                (0.052, 0.4),
+                (0.03, 0.4),
+                (0.03, 0.28),
+            ],
+            "bottle": [
+                (0.045, 0),
+                (0.045, 0.23),
+                (0.018, 0.26),
+                (0.018, 0.31),
+                (0.012, 0.31),
+                (0.012, 0.24),
+            ],
+        }[asset]
+        for j, ((r, z), (t, h)) in enumerate(itertools.pairwise(profile)):
+            g.add(
+                "brass" if j == 4 else "glaze",
+                [
+                    (a * cos(i * tau / 48), a * sin(i * tau / 48), b)
+                    for a, b in ((r, z), (t, h))
+                    for i in range(48)
+                ],
+                [(i, (i + 1) % 48, (i + 1) % 48 + 48, i + 48) for i in range(48)],
+            )
+        disc("glaze", 0, 0, 0.006, profile[0][0], 0.012)
+    elif asset == "tent":
+        for s in (-1, 1):
+            g.add(
+                "moss",
+                [
+                    (x, y, z)
+                    for y in (-1.15, 1.15)
+                    for x, z in ((0, 1.55), (s * 1.1, 0))
+                ],
+                [(0, 1, 3, 2)],
+            )
+            g.add(
+                "fern",
+                [(0, -1.14, 1.55), (s * 1.1, -1.14, 0), (s * 0.49, -1.14, 0)],
+                [(0, 1, 2)],
+            )
+            g.add(
+                "iron", [(0, 1.14, 1.55), (s * 1.1, 1.14, 0), (0, 1.14, 0)], [(0, 1, 2)]
+            )
+            g.stroke("reed", 0, -1.151, s * 0 + 1.55, s * 1.1, -1.55, 0.013)
+            disc("oak", 0, s * 1.15, 0.78, 0.02, 1.56)
+    elif asset == "stool":
+        disc("oak", 0, 0, 0.44, 0.225, 0.04)
+        for i in range(3):
+            disc(
+                "iron",
+                0.157 * cos(i * tau / 3),
+                0.157 * sin(i * tau / 3),
+                0.21,
+                0.024,
+                0.42,
+            )
+    elif asset == "stone":
+        disc("rock", 0, 0, 0.12, 0.174, 0.24, 0.105, n=8)
+    elif asset in ("bench", "chair", "desk"):
         w, d, h = {
             "bench": (2.32, 0.56, 0.46),
             "chair": (0.53, 0.51, 0.46),
@@ -126,6 +205,8 @@ def furniture(data, seed):
                 x = -0.53 + i * 0.53
                 box("walnut", x, -0.16, 0.65, 0.515, 0.39, 0.138)
                 box("brass", x, -0.366, 0.65, 0.11, 0.025, 0.025)
+            if data.get("clear_top"):
+                return g
             for i in range(6):
                 box(
                     "paper" if i % 2 else "linen",
@@ -749,13 +830,20 @@ def _paint(mesh, surfaces, palette, shot, style):
     )
 
 
-def _mesh(scene, name, g, shot, style, pos=(0, 0, 0), bevel=False):
+def _mesh(scene, name, g, shot, style, pos=(0, 0, 0), bevel=False, colour=None):
     import bpy
 
     if not g.faces:
         return
     d = shot["world"]
     palette = _palette(d, shot)
+    colours = shot.get("art", {}).get("palette", [])
+    if len(colours) > 3:
+        palette.update(leaf=colours[3][1:], fern=colours[2][1:])
+    if colour:
+        palette.update(
+            {s: colour[1:] for s in g.surfaces if s not in ("brass", "iron")}
+        )
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(g.vertices, [], g.faces)
     mesh.update()
@@ -838,12 +926,17 @@ def _weather(scene, shot, style):
         return
     snow = weather == "snow"
     speed = 1.12 if snow else 6.5
+    art = shot.get("art", {})
+    wind = art.get("wind", 1)
+    density = art.get("rain_density", 1)
+    if not density:
+        return
     height = 13 + speed * scene.frame_end / 24
-    for _ in range(int(height * (19 if data["interior"] else 89))):
+    for _ in range(max(1, int(height * density * (19 if data["interior"] else 89)))):
         y = g.rng.uniform(4.16, 8) if data["interior"] else g.rng.uniform(-1.67, 13)
         x = g.rng.uniform(-6, 6) if data["interior"] else g.rng.uniform(-21, 21)
         z = g.rng.uniform(-0.31, height)
-        x -= z / speed * (0.23 if snow else 1.24)
+        x -= wind * z / speed * (0.23 if snow else 1.24)
         r = g.rng.uniform(0.01, 0.024) if snow else g.rng.uniform(0.0023, 0.006)
         g.stroke(
             "glass", x, y, z, -0.004 if snow else -0.033, 2 * r if snow else 0.168, r
@@ -855,7 +948,7 @@ def _weather(scene, shot, style):
     for frame in range(1, scene.frame_end + 1):
         t = (frame - 1) / 24
         ob.location = (
-            0.23 * t + 0.36 * sin(1.43 * t) if snow else 1.24 * t,
+            wind * (0.23 * t + 0.36 * sin(1.43 * t) if snow else 1.24 * t),
             0,
             -t * speed,
         )
@@ -944,10 +1037,16 @@ def build(scene, shot, job):
     style = job.get("style", "original")
     natural = style == "natural"
     foot = shot["subject"] in ("lead", "partner", "pair") or bool(data["props"])
+    structure = architecture(data, foot)
+    if shot.get("art") and not data["interior"]:
+        structure.vertices = [
+            (x, y, z * shot["art"]["relief"] if z < 0 else z)
+            for x, y, z in structure.vertices
+        ]
     _mesh(
         scene,
         data["name"].title() + " • structure",
-        architecture(data, foot),
+        structure,
         shot,
         style,
     )
@@ -978,7 +1077,8 @@ def build(scene, shot, job):
                 shot,
                 style,
                 (x, y, z),
-                asset not in ("plant", "clock", "rails"),
+                asset not in ("plant", "clock", "rails", "bowl", "vase", "bottle"),
+                prop.get("colour"),
             )
             if state == "broken" and asset not in (
                 "clock",
@@ -992,11 +1092,14 @@ def build(scene, shot, job):
                 ob.rotation_euler.z = -0.122
         if asset == "clock":
             _hands(scene, shot, style, prop, ob)
+        if "uid" in prop:
+            ob["Kinetic instance"] = prop["uid"]
         ob["Kinetic prop"] = asset
         ob["State"] = state
         if (
             natural
             and state not in ("broken", "off")
+            and not prop.get("clear_top")
             and asset in ("light", "streetlight", "desk")
         ):
             dx, dz, energy = {

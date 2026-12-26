@@ -236,6 +236,11 @@ def _local_entries():
                 for k in ("id", "file", "tags", "license", "source", "sha256", "size")
             }
             | {"mount": "floor", "label": asset.replace("_", " ").title()}
+            | {
+                k: row[k][:220]
+                for k in ("credit", "version")
+                if isinstance(row.get(k), str)
+            }
         )
     return accepted
 

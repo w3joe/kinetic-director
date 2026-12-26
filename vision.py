@@ -71,4 +71,15 @@ def inspect(folder):
 
 
 if __name__ == "__main__":
-    inspect(Path(sys.argv[1]))
+    if sys.argv[1] == "rank":
+        path = Path(sys.argv[2])
+        data = json.loads(path.read_text())
+        enc = Tokenizer.from_file("tokenizer.json")
+        enc.enable_truncation(max_length=77)
+        query = features(
+            "text", [np.array(enc.encode(data["query"]).ids, dtype=np.int64)]
+        )
+        scores = features("vision", [pixels(p) for p in data["paths"]]) @ query.T
+        path.write_text(json.dumps(scores[:, 0].tolist()))
+    else:
+        inspect(Path(sys.argv[1]))

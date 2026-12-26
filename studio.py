@@ -11,6 +11,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+import art
 import research
 from director import (
     BRIEF,
@@ -127,6 +128,8 @@ def load_plan(document):
     if not isinstance(brief, str) or len(brief) > 4000:
         raise ValueError("Invalid brief")
     result = {"shots": shots, "brief": brief, "treatment": treatment, "style": style}
+    if document.get("direction"):
+        result["direction"] = art.validate(document["direction"])
     if document.get("research"):
         packet = dict(document["research"])
         choice = packet.pop("selected", None)
@@ -153,7 +156,14 @@ def start(
     draft=None,
     research_id=None,
     idea=None,
+    direction=None,
 ):
+    if direction is not None:
+        if action not in ("create", "restyle") or asset != "film":
+            raise ValueError("Visual direction requires a new or restyled Story")
+        direction = art.validate(direction)
+        if not direction:
+            raise ValueError("Add a visual brief or controls")
     if (research_id is not None or idea is not None) and (
         action != "create" or asset != "film"
     ):
@@ -161,6 +171,7 @@ def start(
     packet = research.select(research_id, idea)
     if action == "stage":
         controls = load_plan(controls)
+        direction = controls.get("direction")
         note = controls["brief"]
         packet = controls.get("research")
         seconds = sum(s["seconds"] for s in controls["shots"])
@@ -224,7 +235,11 @@ def start(
                     raise ValueError("Only Story mode supports restyling")
                 if db["locks"]:
                     raise ValueError("Unlock all shots before restyling the storyboard")
-                if style == inherited:
+                if (
+                    style == inherited
+                    and not direction
+                    and not current.get("direction")
+                ):
                     raise ValueError("Choose a different style")
                 note = current["note"]
                 seconds = sum(s["seconds"] for s in current["shots"])
@@ -269,6 +284,7 @@ def start(
             "origin": origin,
             "controls": controls,
             "draft": draft,
+            "direction": direction,
             **({"research": packet} if packet else {}),
         }
         write(jobfile(key), j)
@@ -391,6 +407,7 @@ def worker(key):
                         style=j["style"],
                         treatment=treatment,
                         draft=j.get("draft"),
+                        **({"direction": j["direction"]} if j.get("direction") else {}),
                         **({"packet": packet} if packet else {}),
                     )
                     if not shots:
@@ -433,6 +450,27 @@ def worker(key):
                 "outputs": {},
                 **({"research": packet} if packet else {}),
             }
+        if action != "render":
+            direction = (
+                j.get("direction")
+                if action in ("create", "stage", "restyle")
+                else parent.get("direction")
+                if shots
+                else None
+            )
+            if direction and action == "edit" and "order" in j["controls"]:
+                direction = dict(direction)
+                for field in ("shots", "changes"):
+                    old = direction.get(field, {})
+                    direction[field] = {
+                        str(i): old[str(n)]
+                        for i, n in enumerate(j["controls"]["order"], 1)
+                        if str(n) in old
+                    }
+            if direction:
+                if not take.get("treatment"):
+                    raise ValueError("Develop a story before art direction")
+                take.update(direction=direction, style="natural")
         if take["asset"].get("film") and action != "render":
             if take.get("treatment"):
                 import production
@@ -485,7 +523,9 @@ def check():
     comparisons = []
     if take["base"]:
         old = next(t for t in db["takes"] if t["id"] == take["base"])
-        restyled = take.get("style", "original") != old.get("style", "original")
+        restyled = take.get("style", "original") != old.get(
+            "style", "original"
+        ) or take.get("direction") != old.get("direction")
         comparisons = [
             i + 1
             for i, (a, b) in enumerate(zip(old["shots"], take["shots"]))
@@ -497,6 +537,7 @@ def check():
         "take": take["id"],
         "style": take.get("style", "original"),
         "changed": comparisons,
+        "direction": take.get("direction"),
         "frames": frame_counts(take),
         "locks": db["locks"],
         "shots": take["shots"],

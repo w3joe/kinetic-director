@@ -4,8 +4,10 @@ from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 
+import art
 import research
 import studio
+import visual_refs
 from director import ASSETS, HOME
 from director import inspect_asset as describe
 
@@ -14,8 +16,47 @@ PlanStyle = Literal["auto", "original", "natural", "noir", "neon", "paper"]
 
 mcp = FastMCP(
     "Kinetic",
-    instructions="""Default to Story mode. When asked to research a story or find inspiration online, act as its development producer. Never share the project or script as a search query. Use a separate public topic. With approval, use Perplexity Search or Deep Research and compare credible references. Distinguish evidence from fiction. Save concise paraphrases, links and three original pitches with save_research. If using public indexes and the local model, call research_story with the public topic instead. Show the three ideas and their citations, then pass research_id and the selected one-based idea to write_story or plan_storyboard. Preserve the chosen direction in revisions. Without a request for online research keep writing offline. When asked only for a story or treatment, use write_story. Keep the user's format, audience, cast and setting. Allow Kinetic to select the preview style unless one is requested. Flag stand-ins in validate_cut before rendering. Use plan_storyboard with the user's idea and target seconds. For a new look on the current film, use restyle_storyboard after confirming all shots are unlocked. Kinetic plans chapters and shots using local Qwen4. Check job_status and validate_cut, then let the user review the storyboard. Only render or lock shots when requested. Use generate_shot with asset signal for the special radio observatory film or umbra for a lens commercial. Never substitute a different asset. Never claim a render is complete before job_status reports complete.""",
+    instructions="""Default to Story mode. For custom art direction, use find_visual_studies with a separate public topic only if online research was requested. Otherwise search the local image library. Use design_visuals to turn selected study keys, roles, crop rectangles and notes into directions. Supply a chosen direction to plan_storyboard or apply_visuals. Inspect substitutions. Never send the story or uploaded image to search. When asked to research a story or find inspiration online, act as its development producer. Never share the project or script as a search query. Use a separate public topic. With approval, use Perplexity Search or Deep Research and compare credible references. Distinguish evidence from fiction. Save concise paraphrases, links and three original pitches with save_research. If using public indexes and the local model, call research_story with the public topic instead. Show the three ideas and their citations, then pass research_id and the selected one-based idea to write_story or plan_storyboard. Preserve the chosen direction in revisions. Without a request for online research keep writing offline. When asked only for a story or treatment, use write_story. Keep the user's format, audience, cast and setting. Allow Kinetic to select the preview style unless one is requested. Flag stand-ins in validate_cut before rendering. Use plan_storyboard with the user's idea and target seconds. For a new look on the current film, use restyle_storyboard after confirming all shots are unlocked. Kinetic plans chapters and shots using local Qwen4. Check job_status and validate_cut, then let the user review the storyboard. Only render or lock shots when requested. Use generate_shot with asset signal for the special radio observatory film or umbra for a lens commercial. Never substitute a different asset. Never claim a render is complete before job_status reports complete.""",
 )
+
+
+@mcp.tool()
+def find_visual_studies(query: str = "", online: bool = False) -> list:
+    """Rank local studies, or explicitly search Openverse using only a public topic."""
+    return visual_refs.search(query) if online else visual_refs.library(query)
+
+
+@mcp.tool()
+def visual_research_topics(brief: str, story: str = "") -> dict:
+    """Extract private visual research suggestions locally and review before searching online."""
+    return art.subjects(brief, story)
+
+
+@mcp.tool()
+def visual_controls() -> dict:
+    """Discover renderer controls with groups, ranges and neutral values."""
+    return art.MANIFEST
+
+
+@mcp.tool()
+def design_visuals(
+    brief: str, references: list[dict] | None = None, story: str = "", count: int = 2
+) -> dict:
+    """Use local PPLX and Qwen4. Each reference takes key, role, note, exclude, weight and normalised crop [x,y,width,height]."""
+    return art.propose(brief, references, story, count)
+
+
+@mcp.tool()
+def apply_visuals(take: str, direction: dict) -> dict:
+    """Apply a custom direction to the current Story and render a new board."""
+    return studio.start(
+        "restyle",
+        base=take,
+        style="natural",
+        direction=direction,
+        quality="board",
+        origin="MCP",
+    )
 
 
 @mcp.tool()
@@ -47,11 +88,18 @@ def write_story(
     style: PlanStyle = "auto",
     research_id: str | None = None,
     idea: int | None = None,
+    direction: dict | None = None,
 ) -> dict:
     """Write a new treatment, continuity notes and chapter outline without changing the active take or rendering."""
     from film import develop
 
-    return develop(brief, seconds, style, packet=research.select(research_id, idea))
+    return develop(
+        brief,
+        seconds,
+        style,
+        packet=research.select(research_id, idea),
+        **({"direction": art.validate(direction)} if direction else {}),
+    )
 
 
 @mcp.tool()
@@ -60,6 +108,7 @@ def plan_storyboard(
     seconds: int = 180,
     style: PlanStyle = "auto",
     draft: str | None = None,
+    direction: dict | None = None,
     research_id: str | None = None,
     idea: int | None = None,
 ) -> dict:
@@ -69,6 +118,7 @@ def plan_storyboard(
         note=brief,
         asset="film",
         draft=draft,
+        direction=direction,
         research_id=research_id,
         idea=idea,
         seconds=seconds,

@@ -11,8 +11,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import art
 import research
 import studio
+import visual_refs
 from director import ASSETS, BRIEF, HOME, ROOT, SIGNAL_BRIEF
 from render import binary
 
@@ -54,6 +56,16 @@ def snapshot():
     last = studio.status(db["last"]) if db["last"] else None
     for take in db["takes"]:
         # Per-frame motion capture data is served separately on demand.
+        if take.get("direction"):
+            take["substitutions"] = (
+                take.get("production", {}).get("art_report", {}).get("warnings", [])
+            )
+            take["direction"] = {
+                "values": {},
+                "title": "Custom",
+                "brief": "",
+                **take["direction"],
+            }
         take.pop("production", None)
         if take["asset"]["name"] == "film":
             for output in take["outputs"].values():
@@ -101,10 +113,39 @@ class Server(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             n = int(self.headers["Content-Length"])
-            if not 0 < n < 524288:
+            if not 0 < n < (12000000 if self.path == "/api/visual/upload" else 524288):
                 raise ValueError("Invalid request size")
             args = json.loads(self.rfile.read(n))
-            if self.path == "/api/locks":
+            if self.path == "/api/visual/upload":
+                result = visual_refs.upload(args["data"], args.get("title", "Upload"))
+            elif self.path == "/api/visual/search":
+                result = visual_refs.search(args["topic"])
+            elif self.path == "/api/visual/library":
+                result = visual_refs.library(args.get("query", ""))
+            elif self.path == "/api/visual/validate":
+                result = art.validate(args)
+                if result.get("references"):
+                    result["references"] = [
+                        visual_refs.Study.model_validate(v).model_dump()
+                        for v in result["references"]
+                    ]
+                if not result:
+                    raise ValueError("Empty direction")
+                result = {"title": "Custom", "values": {}, "brief": "", **result}
+            elif self.path == "/api/visual/topics":
+                result = art.subjects(args["brief"], args["story"])
+            elif self.path == "/api/visual/preview":
+                result = art.preview(args["base"], args["direction"])
+            elif self.path == "/api/visual/propose":
+                result = art.propose(
+                    args["brief"],
+                    args.get("references"),
+                    args.get("story", ""),
+                    args.get("count", 2),
+                )
+            elif self.path == "/api/visual/measure":
+                result = visual_refs.resolve(args)
+            elif self.path == "/api/locks":
                 result = studio.locks(args["numbers"])
             elif self.path == "/api/research":
                 result = research.research_story(args["topic"])
@@ -120,6 +161,9 @@ class Server(BaseHTTPRequestHandler):
                     args["note"],
                     args["seconds"],
                     args.get("style", "auto"),
+                    direction=art.validate(args["direction"])
+                    if args.get("direction")
+                    else None,
                     packet=research.select(args.get("research_id"), args.get("idea")),
                 )
             elif self.path == "/api/example":
@@ -163,16 +207,27 @@ class Server(BaseHTTPRequestHandler):
             else:
                 return self.send_error(404)
             self.reply(result)
-        except (ValueError, TypeError, KeyError, OSError) as e:
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            subprocess.SubprocessError,
+        ) as e:
             self.reply({"error": str(e)}, 400)
 
     def do_GET(self):
         if not self.valid():
             return self.send_error(403)
         path = urlsplit(self.path).path
-        if path == "/api/state":
+        if path == "/api/visual/controls":
+            return self.reply(art.MANIFEST)
+        if re.fullmatch(r"/api/visual/[0-9a-f]{32}\.png", path):
+            file = visual_refs.root() / path.split("/")[-1]
+        elif path == "/api/state":
             return self.reply(snapshot())
-        if re.fullmatch(
+        elif re.fullmatch(
             r"/media/[a-f0-9]{12}/(First-Light\.(mp4|blend|wav)|board\.jpg|story\.txt|review\.json|production\.json|speech\.json|dialogue\.srt|storyboard\.pdf|shot-(?:[1-9]|[1-3][0-9]|40)\.jpg|frames/[0-9]{4}\.png)",
             path,
         ):

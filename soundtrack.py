@@ -16,6 +16,67 @@ RATE = 24000
 ENGINE = None
 
 
+def visemes(line, voice, start, duration, count):
+    # Prefer timed analysis of the final waveform, including leading silence.
+    import shutil
+    import subprocess
+    import tempfile
+
+    if exe := shutil.which("rhubarb"):
+        with tempfile.TemporaryDirectory() as td:
+            wav = Path(td) / "speech.wav"
+            wavfile.write(wav, RATE, (voice * 30000).astype("<i2"))
+            try:
+                reply = subprocess.run(
+                    [exe, "-f", "json", str(wav)],
+                    capture_output=True,
+                    timeout=40,
+                    check=True,
+                )
+                data = json.loads(reply.stdout)["mouthCues"]
+                return [
+                    next(
+                        (v["value"] for v in data if v["start"] <= i / 24 < v["end"]),
+                        "A",
+                    )
+                    for i in range(count)
+                ]
+            except (subprocess.SubprocessError, OSError, ValueError, KeyError):
+                pass
+    try:
+        from kokoro_onnx.tokenizer import Tokenizer
+
+        line = Tokenizer().phonemize(line, lang="en-us")
+    except (ImportError, AttributeError, TypeError, RuntimeError):
+        pass
+    shapes = [
+        next(
+            (
+                k
+                for k, v in [
+                    ("A", "mbp"),
+                    ("F", "uwʊ"),
+                    ("E", "oɔə"),
+                    ("C", "eiɪɛ"),
+                    ("D", "aɑæʌ"),
+                    ("G", "fv"),
+                    ("H", "l"),
+                ]
+                if ch in v
+            ),
+            "B",
+        )
+        for ch in line.lower()
+        if ch.isalpha()
+    ] or ["B"]
+    return [
+        shapes[min(len(shapes) - 1, int((i / 24 - start) * len(shapes) / duration))]
+        if start <= i / 24 < start + duration
+        else "A"
+        for i in range(count)
+    ]
+
+
 def speak(text, voice, emotion, cache):
     global ENGINE
     key = hashlib.sha256(json.dumps([text, voice, emotion, 1]).encode()).hexdigest()
@@ -203,6 +264,7 @@ def make_cue(s, i, mood, seed, cache):
         mouth = np.sqrt((voice.reshape(-1, RATE // 24) ** 2).mean(axis=1))
         mouth = np.convolve(mouth, [0.12, 0.76, 0.12], mode="same")
         meta = {
+            "_visemes": visemes(line, voice, a / RATE, len(raw) / RATE, len(mouth)),
             "_mouth": np.round(
                 np.clip(mouth / (np.percentile(mouth[mouth > 0], 90) + 0.001), 0, 1), 3
             ).tolist(),

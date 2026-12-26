@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react'
 import { Production, Wave, type Actor, type Direction } from './Production'
+import { Art, type Direction as ArtDirection } from './Art'
 import { Research, References, type Packet } from './Research'
 import './style.css'
 
@@ -124,6 +125,8 @@ function StylePicker({
   )
 }
 type Take = {
+  direction?: ArtDirection
+  substitutions?: string[]
   treatment?: Treatment
   research?: Packet
   style?: FilmStyle
@@ -209,6 +212,8 @@ function App() {
     [brief, describe] = useState(''),
     [asset, pick] = useState('film'),
     [runtime, setRuntime] = useState('180'),
+    [direction, setDirection] = useState<ArtDirection>(),
+    [relook, setRelook] = useState<ArtDirection>(),
     [style, setStyle] = useState<PlanStyle>('auto'),
     [storyDraft, setStoryDraft] = useState<string | null>(null),
     [writing, setWriting] = useState(false),
@@ -589,6 +594,7 @@ function App() {
               ? 'Develop the selected idea.'
               : 'Invent an original short story. Choose a fresh subject and setting.'),
           seconds,
+          direction,
           style,
         }),
       })
@@ -835,11 +841,12 @@ function App() {
                   onClick={() => {
                     play(false)
                     err('')
+                    setRelook(take.direction)
                     setRestyle(currentStyle)
                   }}
                 >
                   <span className={'swatch ' + currentStyle} aria-hidden="true" />
-                  Style · {styles[currentStyle]}
+                  Style · {take.direction?.title || styles[currentStyle]}
                 </button>
                 {!archived && (
                   <button
@@ -863,6 +870,13 @@ function App() {
                   <h1>{filmTitle(take)}</h1>
                   {take.treatment && (
                     <>
+                      {take.direction && (
+                        <details className="treatment">
+                          <summary>Art direction · {take.direction.title}</summary>
+                          <p>{take.direction.reason || take.direction.brief}</p>
+                          {take.substitutions?.map((w, i) => <p key={i}>{w}</p>)}
+                        </details>
+                      )}
                       {take.research && <References packet={take.research} />}
                       <p className="storyProse">{take.treatment.story}</p>
                       <details className="treatment">
@@ -1440,18 +1454,30 @@ function App() {
             </div>
             <p>
               Create a new storyboard with the same {shots.length === 1 ? 'shot' : shots.length + ' shots'}{' '}
-              and timing. The {styles[currentStyle]} take stays available for comparison.
+              and timing. The {take.direction?.title || styles[currentStyle]} take stays available for
+              comparison.
             </p>
-            <StylePicker value={restyle} onChange={setRestyle} />
+            {take.treatment && (
+              <Art story={take.treatment.story} value={relook} set={setRelook} base={take.id} />
+            )}
+            {!relook && <StylePicker value={restyle} onChange={setRestyle} />}
             {error && <p role="alert">{error}</p>}
             {!!data?.locks.length && <p role="alert">Unlock all shots before restyling.</p>}
             <div className="actions">
               <button onClick={() => setRestyle(null)}>Cancel</button>
               <button
                 className="accent"
-                disabled={readonly || !!data?.locks.length || currentStyle === restyle}
+                disabled={
+                  readonly || !!data?.locks.length || (!relook && !take.direction && currentStyle === restyle)
+                }
                 onClick={() =>
-                  post('start', { action: 'restyle', base: take.id, style: restyle, quality: 'board' })
+                  post('start', {
+                    action: 'restyle',
+                    base: take.id,
+                    style: restyle,
+                    direction: relook,
+                    quality: 'board',
+                  })
                 }
               >
                 Restyle storyboard <ArrowRight />
@@ -1602,10 +1628,12 @@ function App() {
                         try {
                           if (file.size > 16 * 1024 * 1024)
                             throw Error('Choose a production file under 16 MB')
-                          const { brief, style, treatment, shots, research } = JSON.parse(await file.text())
+                          const { brief, style, treatment, shots, research, direction } = JSON.parse(
+                            await file.text(),
+                          )
                           await post('start', {
                             action: 'stage',
-                            controls: { brief, style, treatment, shots, research },
+                            controls: { brief, style, treatment, shots, research, direction },
                           })
                         } catch (ex) {
                           err(String(ex))
@@ -1625,8 +1653,13 @@ function App() {
                     {storyDraft !== null ? 'Clear the draft to switch ideas.' : ''}
                   </div>
                 )}
-                <div className="brief-label">Visual style</div>
-                <StylePicker value={style} onChange={setStyle} auto={() => setStyle('auto')} />
+                <Art story={storyDraft || brief} value={direction} set={setDirection} />
+                {!direction && (
+                  <details>
+                    <summary>Legacy preview looks · {style}</summary>
+                    <StylePicker value={style} onChange={setStyle} auto={() => setStyle('auto')} />
+                  </details>
+                )}
               </>
             )}
             <div className="brief-label">
@@ -1732,6 +1765,7 @@ function App() {
                         note:
                           brief.trim() ||
                           (selection ? 'Develop the selected idea.' : 'Follow the approved story.'),
+                        direction,
                         draft: storyDraft?.trim() || undefined,
                         asset,
                         style,

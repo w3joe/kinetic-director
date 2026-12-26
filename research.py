@@ -268,6 +268,12 @@ def _pitch(topic, refs):
         "Keep detail factual and separate from fiction. Do not invent evidence, URLs or statistics. No real characters or adaptations. Exclude existing plots. Favor filmable human actions, interesting conflicts and unusual endings over generic science summaries. A detail must be directly supported by every cited excerpt. "
         "Write compact complete sentences. Up to 45 words for premise and 20 each for visual and detail. Return JSON only."
     )
+    return local_request(content, {"topic": topic, "references": sources}, schema)[
+        "ideas"
+    ]
+
+
+def local_request(content, data, schema):
     body = {
         "model": "pplx-27b",
         "temperature": 0.55,
@@ -277,7 +283,7 @@ def _pitch(topic, refs):
             {"role": "system", "content": content},
             {
                 "role": "user",
-                "content": json.dumps({"topic": topic, "references": sources}),
+                "content": json.dumps(data),
             },
         ],
         "response_format": {
@@ -298,7 +304,7 @@ def _pitch(topic, refs):
             reply = json.load(r)
         if "pplx" not in reply["model"].lower():
             raise ValueError("Expected a local PPLX endpoint")
-        return json.loads(reply["choices"][0]["message"]["content"])["ideas"]
+        return json.loads(reply["choices"][0]["message"]["content"])
     except (OSError, IndexError, KeyError, TypeError, ValueError) as exc:
         raise ValueError(
             "Local PPLX 27B could not develop these sources. Check the local endpoint or use Portable with save_research."

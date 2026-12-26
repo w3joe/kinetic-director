@@ -179,12 +179,18 @@ def _insert(scene, spec):
     world = spec.get("world", {})
     if spec["subject"] != "none" or spec["framing"] == "wide":
         return None
-    target = next(
-        (item["id"] for item in world.get("props", []) if item.get("focus")), None
-    )
+    target = next((item for item in world.get("props", []) if item.get("focus")), None)
     if target is None:
         return None
-    root = next((o for o in scene.objects if o.get("Kinetic prop") == target), None)
+    root = next(
+        (
+            o
+            for o in scene.objects
+            if o.get("Kinetic prop") == target["id"]
+            and o.get("Kinetic instance") == target.get("uid")
+        ),
+        None,
+    )
     if root is None:
         return None
     scene.frame_set(1)
@@ -462,7 +468,7 @@ def check(scene, job, render):
     spec = job["shots"][i]
     if not spec.get("cinema"):
         return
-    if render.get("width") == 512:
+    if render.get("width") in (512, 896):
         _draft(scene, True)
     directory = Path(render["directory"])
     path = directory / "inspection.json"
@@ -505,7 +511,7 @@ def finish(cuts, job):
         return
     bpy.context.window.scene = bpy.data.scenes["00 • Film edit"]
     for sc, render in zip(cuts, job["renders"], strict=True):
-        if render.get("width") == 512 and sc.get("Kinetic camera"):
+        if render.get("width") in (512, 896) and sc.get("Kinetic camera"):
             _draft(sc, False)
         sc.frame_set(1)
         sc.render.resolution_x = 1920

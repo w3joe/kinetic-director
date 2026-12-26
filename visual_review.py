@@ -57,6 +57,59 @@ def adjustment(metrics, spec):
     return 0.0
 
 
+def compare_regions(image, camera, studies, framing):
+    """Describe differences in a projected region, never score style from semantics."""
+    import visual_refs
+
+    samples = camera.get("instances", [])
+    instances = samples[len(samples) // 2] if samples else {}
+    rows = []
+    for study in studies:
+        if not study["weight"]:
+            continue
+        role = study["role"].lower()
+        tag = None
+        if any(t in role for t in ("face", "eyes", "portrait", "expression")):
+            tag = (
+                "partner"
+                if "partner" in role
+                else next((t for t in ("lead", "partner") if t in instances), None)
+            )
+            if not tag:
+                continue
+        else:
+            tag = next((k for k in instances if k.lower() in role), None)
+        box = [0, 0, 1, 1]
+        if tag:
+            if tag not in instances or not instances[tag][2]:
+                continue
+            x, y, _ = instances[tag]
+            w = {"wide": 0.07, "medium": 0.14, "close": 0.28}[framing]
+            h = w * 1.77
+            box = [
+                min(1 - w, max(0, x - w / 2)),
+                min(1 - h, max(0, 1 - y - h / 2)),
+                w,
+                h,
+            ]
+        measured = visual_refs.measure(image.convert("RGB"), box)
+        target = study["region"]
+        rows.append(
+            {
+                "key": study["key"],
+                "subject": tag or "frame",
+                "crop": box,
+                "palette": measured["palette"],
+                "reference_palette": target["palette"],
+                "difference": {
+                    k: round(measured[k] - target[k], 3)
+                    for k in ("brightness", "contrast", "edges", "light_bias")
+                },
+            }
+        )
+    return rows
+
+
 def report(folder, job):
     """Gather per-cache reviews and sample the head and tail of animated shots."""
     from PIL import Image, ImageChops, ImageStat
@@ -71,6 +124,9 @@ def report(folder, job):
         directory = Path(render["directory"])
         camera = json.loads((directory / "inspection.json").read_text())
         row = {"shot": index + 1, **camera}
+        perf = directory / "performance.json"
+        if job.get("art_version") and perf.exists():
+            row["performance"] = json.loads(perf.read_text())
         row["samples"] = []
         frames = render["frames"]
         if frames:
@@ -78,6 +134,10 @@ def report(folder, job):
             for frame in sorted({frames[0], board, frames[-1]}):
                 with Image.open(directory / f"{frame:04}.png") as image:
                     thumb = image.convert("L").resize((160, 90), Image.Resampling.BOX)
+                    if frame == board and job.get("studies"):
+                        row["comparisons"] = compare_regions(
+                            image, camera, job["studies"], spec["framing"]
+                        )
                 if frame == board:
                     if previous is not None:
                         diff = ImageStat.Stat(
@@ -97,6 +157,21 @@ def report(folder, job):
                         f"Frame {frame}: {msg}" for msg in warnings(result)
                     )
                 row["samples"].append(frame)
+        if job.get("art_version") and len(frames) > 2:
+            levels = []
+            for frame in frames:
+                with Image.open(directory / f"{frame:04}.png") as im:
+                    levels.append(
+                        ImageStat.Stat(im.resize((32, 18)).convert("L")).mean[0]
+                    )
+            spikes = [
+                frames[i]
+                for i in range(1, len(levels) - 1)
+                if abs(levels[i] - (levels[i - 1] + levels[i + 1]) / 2) > 24
+            ]
+            row["luminance_spikes"] = spikes
+            if spikes:
+                row["issues"].append("Review abrupt brightness changes")
         if spec.get("stand_in"):
             row["issues"].append("Planned stand-in: " + spec["stand_in"])
         summary["issues"] += len(row["issues"])

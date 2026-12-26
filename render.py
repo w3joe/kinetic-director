@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import time
+import uuid
 from pathlib import Path
 
 from PIL import Image, ImageStat
@@ -25,7 +26,7 @@ def binary():
 
 def write(path, data):
     path.parent.mkdir(exist_ok=True, parents=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     tmp.write_text(json.dumps(data, indent=2))
     tmp.replace(path)
 
@@ -71,7 +72,9 @@ def prepare(folder, take, quality):
         samples = 4
     if asset.get("film"):
         samples = 6 if quality == "final" else 2
-    style = take.get("style", "original")
+    style = "natural" if take.get("direction") else take.get("style", "original")
+    if take.get("direction") and quality == "draft":
+        width = 896
     if asset.get("film") and style == "natural":
         samples = 24 if quality == "final" else 8
     if quality in ("draft", "animatic"):
@@ -126,6 +129,14 @@ def prepare(folder, take, quality):
             import production
 
             production.apply(job, take)
+        if take.get("direction"):
+            job["art_version"] = 1
+            job["studies"] = (take.get("production") or production.compile_plan(take))[
+                "art_report"
+            ]["evidence"]
+            for s in shots:
+                for k, c in zip(("key", "rim", "backdrop"), s["art"]["palette"]):
+                    s[k] = c
         job["imports"] = {}
         for subject in {
             s["subject"] for s in shots if s["subject"].lower().endswith(".glb")
@@ -147,6 +158,9 @@ def prepare(folder, take, quality):
                 *[
                     (ROOT / f).read_text()
                     for f in (
+                        "shot_worker.py",
+                        "atelier.py",
+                        "portrait.py",
                         "world_scene.py",
                         "cast_scene.py",
                         "cinema_scene.py",
@@ -261,6 +275,56 @@ def _run(folder, take, quality, progress):
                 raise RuntimeError(
                     f"Blender exited {p.returncode}. See {folder / 'blender.log'}"
                 )
+        if job.get("art_version"):
+            for r in job["renders"]:
+                if all(
+                    (Path(r["directory"]) / f"{n:04d}.png").is_file()
+                    for n in r["frames"]
+                ):
+                    continue
+                cmd = [
+                    binary(),
+                    "-b",
+                    "--disable-autoexec",
+                    str(folder / "First-Light.blend"),
+                    "-t",
+                    "8",
+                    "--python-exit-code",
+                    "1",
+                    "-P",
+                    str(ROOT / "shot_worker.py"),
+                    "--",
+                    str(folder / "job.json"),
+                    str(r["index"]),
+                ]
+                for attempt in range(2):
+                    with subprocess.Popen(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        env={
+                            **os.environ,
+                            **({"KINETIC_DEVICE": "CPU"} if attempt else {}),
+                        },
+                    ) as worker:
+                        for line in worker.stdout:
+                            log.write(line)
+                            if line.startswith("FRAME "):
+                                count += 1
+                                progress(
+                                    phase="Rendering shot " + line.split()[1],
+                                    done=count,
+                                    total=total,
+                                )
+                                log.flush()
+                    if not worker.returncode:
+                        break
+                    if attempt:
+                        raise RuntimeError(
+                            f"Shot worker failed. See {folder / 'blender.log'}"
+                        )
+                    progress(phase="Retrying remaining frames on CPU")
     report = read(folder / "validation.json")
     centers = [v[2:4] for v in report["projection"]]
     if (

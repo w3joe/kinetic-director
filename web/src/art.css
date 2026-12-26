@@ -1,0 +1,127 @@
+.art {
+  border: 1px solid #48515a;
+  border-radius: 12px;
+  margin: 12px 0;
+  padding: 12px;
+  background: #171c22;
+  color: #eee;
+  font-size: 13px;
+}
+.art summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 7px 0;
+}
+.art fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.art article,
+.art details {
+  border-top: 1px solid #38434a;
+  margin: 8px 0;
+  padding: 6px 0;
+}
+.art small {
+  color: #b6c0c8;
+  line-height: 1.6;
+}
+.art a {
+  color: #a6efe0;
+}
+.art button,
+.art-upload {
+  border: 1px solid #55616a;
+  border-radius: 7px;
+  padding: 7px 11px;
+  font-size: 12px;
+  cursor: pointer;
+  margin: 4px 4px 4px 0;
+  color: #ddede8;
+  background: #273139;
+}
+.art .art-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+.art .art-grow,
+.art-row input[type='range'] {
+  flex: 1;
+  min-width: 58px;
+}
+.art .art-row span {
+  min-width: 107px;
+}
+.art .art-row output {
+  min-width: 36px;
+}
+.art .art-row .art-chip {
+  min-width: 22px;
+  height: 23px;
+  border-radius: 6px;
+}
+.art img {
+  width: 100%;
+  display: block;
+  border-radius: 5px;
+}
+.art input:not([type]),
+.art input[type='number'],
+.dialog .art textarea {
+  background: #11161b;
+  border: 1px solid #38434a;
+  padding: 8px;
+  border-radius: 6px;
+  color: #fff;
+  width: 100%;
+  margin: 3px 0;
+  font: inherit;
+}
+.dialog .art textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+.dialog .art details textarea {
+  min-height: 210px;
+  font-family: monospace;
+}
+.art .art-images {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  max-height: 215px;
+  overflow: auto;
+}
+.art .art-images img {
+  aspect-ratio: 1.5;
+  object-fit: cover;
+}
+.art .art-region {
+  width: 34%;
+  position: relative;
+  overflow: hidden;
+}
+.art .art-region i {
+  position: absolute;
+  box-shadow: 0 0 0 300px #0009;
+  border: 2px solid #73f6cd;
+}
+.art input {
+  accent-color: #61c3ab;
+}
+.art input[type='color'] {
+  display: block;
+  width: 44px;
+  background: transparent;
+  border: none;
+}
+.art button:disabled {
+  opacity: 0.5;
+}
+.art :focus-visible {
+  outline: 2px solid #8bf2dd;
+}
